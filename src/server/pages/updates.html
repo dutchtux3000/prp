@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Updates</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #ffffff; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      #swatch { position: absolute; left: 0; top: 0; width: 80px; height: 80px; background: #ff0000; }
+      #later { position: absolute; left: 100px; top: 20px; width: 80px; height: 28px; margin: 0; box-sizing: border-box; }
+    </style>
+  </head>
+  <body>
+    <div id="swatch"></div>
+    <button id="later" type="button">Later</button>
+    <script>
+      document.getElementById("later").addEventListener("click", () => {
+        setTimeout(() => {
+          document.getElementById("swatch").style.background = "#0000ff";
+        }, 400);
+      });
+      if (new URLSearchParams(location.search).get("tick") === "1") {
+        const colors = ["#0000ff", "#00ff00", "#ffff00"];
+        let step = 0;
+        setInterval(() => {
+          step += 1;
+          const swatch = document.getElementById("swatch");
+          if (swatch) swatch.style.background = colors[step % colors.length];
+        }, 40);
+      }
+    </script>
+  </body>
+</html>

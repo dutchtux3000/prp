@@ -1,0 +1,1009 @@
+import { dirname, join } from "node:path";
+import type { Browser, BrowserContext, BrowserType, CDPSession, Download, FileChooser, Page, Route } from "playwright";
+import { basicRealm } from "./auth";
+import { pngSize } from "./png";
+import { PINNED_CHROMIUM } from "./runtime";
+
+let chromiumType: BrowserType | undefined;
+
+async function chromiumLauncher(): Promise<BrowserType> {
+  if (chromiumType) return chromiumType;
+  try {
+    const playwright = await import("playwright");
+    chromiumType = playwright.chromium;
+    return chromiumType;
+  } catch (error) {
+    if (!import.meta.dir.startsWith("/$bunfs")) throw error;
+    const runtime = join(dirname(process.execPath), "playwright-core");
+    const detail = error instanceof Error ? error.message : "import failed";
+    const flat = detail.replace(/\s+/g, " ").trim().slice(0, 300);
+    throw new Error(`Flashwright runtime is missing beside the executable (${runtime}). ${flat}`);
+  }
+}
+
+const NAV_TIMEOUT_MS = 15_000;
+
+// The headless shell's own client hints, with HeadlessChrome renamed to Google Chrome.
+const CHROME_GREASE = { brand: "Not/A)Brand", version: "8" };
+const CHROME_GREASE_FULL = { brand: "Not/A)Brand", version: "8.0.0.0" };
+
+export function chromeUserAgent(version: string): string {
+  if (process.platform === "darwin") {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
+  }
+  if (process.platform === "win32") {
+    return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
+  }
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+  return `Mozilla/5.0 (X11; Linux ${arch}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`;
+}
+
+function chromeUserAgentMetadata(version: string) {
+  const major = version.split(".")[0] || version;
+  const platform = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+  return {
+    brands: [
+      { brand: "Google Chrome", version: major },
+      CHROME_GREASE,
+      { brand: "Chromium", version: major },
+    ],
+    fullVersionList: [
+      { brand: "Google Chrome", version },
+      CHROME_GREASE_FULL,
+      { brand: "Chromium", version },
+    ],
+    fullVersion: version,
+    platform,
+    platformVersion: "",
+    architecture: process.arch === "arm64" ? "arm" : "x86",
+    model: "",
+    mobile: false,
+    bitness: "64",
+    wow64: false,
+    formFactors: ["Desktop"],
+  };
+}
+
+const KEYS: Record<string, string> = {
+  enter: "Enter",
+  backspace: "Backspace",
+  tab: "Tab",
+  escape: "Escape",
+  up: "ArrowUp",
+  down: "ArrowDown",
+  left: "ArrowLeft",
+  right: "ArrowRight",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  home: "Home",
+  end: "End",
+  delete: "Delete",
+  space: "Space",
+};
+
+export function isKnownKey(name: string): boolean {
+  return Object.prototype.hasOwnProperty.call(KEYS, name);
+}
+
+async function watchPageChanges(context: BrowserContext, report: (page: Page) => void): Promise<void> {
+  await context.exposeBinding("prpReportChange", (source) => {
+    report(source.page);
+  });
+  await context.addInitScript(() => {
+    let scheduled = false;
+    const reportChange = () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        const host = window as Window & { prpReportChange?: () => void };
+        host.prpReportChange?.();
+      });
+    };
+    const watch = () => {
+      const root = document.documentElement;
+      if (!root) return;
+      new MutationObserver(reportChange).observe(root, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch, { once: true });
+    else watch();
+  });
+}
+
+export type MappedArea = {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  type: string;
+  href?: string;
+};
+
+export type Capture = {
+  url: string;
+  title: string;
+  canBack: number;
+  canForward: number;
+  contentWidth: number;
+  contentHeight: number;
+  scrollable: number;
+  png: Uint8Array;
+  width: number;
+  height: number;
+  areas: MappedArea[];
+  focus: number | "none";
+};
+
+type PageModel = {
+  contentWidth: number;
+  contentHeight: number;
+  scrollable: number;
+  areas: MappedArea[];
+  focus: number | "none";
+};
+
+function httpDocument(url: string, resourceType: string): boolean {
+  return resourceType === "document" && (url.startsWith("http://") || url.startsWith("https://"));
+}
+
+function allowedTarget(target: string): boolean {
+  if (target === "about:blank") return true;
+  try {
+    const url = new URL(target);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function sameServer(target: string, origin: string): boolean {
+  try {
+    return new URL(target).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+export class BrowserPool {
+  private browser: Browser | null = null;
+
+  async start(): Promise<void> {
+    let browser: Browser;
+    try {
+      const chromium = await chromiumLauncher();
+      browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: true,
+        args: ["--disable-blink-features=AutomationControlled"],
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Flashwright runtime")) throw error;
+      const detail = error instanceof Error ? error.message : "launch failed";
+      const flat = detail
+        .split("\n")
+        .map((line) => line.replace(/[╔╗╚╝║═]/g, "").trim())
+        .filter((line) => line.length > 0)
+        .slice(0, 4)
+        .join(" ");
+      throw new Error(`Chromium ${PINNED_CHROMIUM} is missing or could not start. ${flat}`);
+    }
+    const version = browser.version();
+    if (!version.includes(PINNED_CHROMIUM)) {
+      await browser.close();
+      throw new Error(`Chromium ${version} is not the pinned ${PINNED_CHROMIUM}`);
+    }
+    this.browser = browser;
+  }
+
+  get ready(): boolean {
+    return this.browser?.isConnected() ?? false;
+  }
+
+  async open(
+    width: number,
+    height: number,
+    scale: number,
+    origin: string,
+    hooks: SessionHooks,
+    watchChanges: boolean,
+    authenticate: boolean,
+  ): Promise<RemoteSession> {
+    if (!this.browser) throw new Error("browser is not running");
+    return RemoteSession.open(this.browser, width, height, scale, origin, hooks, watchChanges, authenticate);
+  }
+
+  async stop(): Promise<void> {
+    const browser = this.browser;
+    this.browser = null;
+    await browser?.close();
+  }
+}
+
+export type SessionHooks = {
+  onDownload: (pageId: number, download: Download) => void;
+  onFileChooser: (pageId: number, chooser: FileChooser) => void;
+  onBasicChallenge: (pageId: number, realm: string) => Promise<string | null>;
+  onForeignPage: (page: Page, openerId: number | null) => void;
+  onBrowserClosed: (pageId: number) => void;
+  onPageChanged: (pageId: number) => void;
+};
+
+type PageSlot = {
+  id: number;
+  page: Page;
+  closing: boolean;
+};
+
+export class RemoteSession {
+  private context: BrowserContext | null = null;
+  private scale = 1;
+  private closed = false;
+  private creating = 0;
+  private nextId = 0;
+  private readonly slots = new Map<number, PageSlot>();
+  // Pages created by this session. `newPage()` emits the context page event
+  // before its promise resolves, and a late event must not be adopted twice.
+  private readonly owned = new WeakSet<Page>();
+  private readonly credentials = new Map<string, string>();
+  private routeActive = 0;
+  private routeWaiters: Array<() => void> = [];
+  private watching = false;
+  private navTimer: ReturnType<typeof setTimeout> | null = null;
+  private navReject: ((error: Error) => void) | null = null;
+  private navGeneration = 0;
+  private readonly navCounts = new Map<number, number>();
+  private readonly identityClients = new WeakMap<Page, CDPSession>();
+
+  private constructor(
+    private readonly browser: Browser,
+    private readonly origin: string,
+    private hooks: SessionHooks,
+    private watchChanges: boolean,
+    private authenticate: boolean,
+  ) {}
+
+  static async open(
+    browser: Browser,
+    width: number,
+    height: number,
+    scale: number,
+    origin: string,
+    hooks: SessionHooks,
+    watchChanges: boolean,
+    authenticate: boolean,
+  ): Promise<RemoteSession> {
+    const session = new RemoteSession(browser, origin, hooks, watchChanges, authenticate);
+    try {
+      await session.attach(width, height, scale);
+      await session.createPage(width, height);
+      return session;
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+  }
+
+  get viewportScale(): number {
+    return this.scale;
+  }
+
+  setHooks(hooks: SessionHooks): void {
+    this.hooks = hooks;
+  }
+
+  setAuthenticate(enabled: boolean): void {
+    this.authenticate = enabled;
+  }
+
+  setWatch(enabled: boolean): void {
+    this.watchChanges = enabled;
+  }
+
+  async ensureWatch(): Promise<void> {
+    if (this.watching || !this.context) return;
+    this.watching = true;
+    try {
+      await watchPageChanges(this.context, (page) => this.reportChange(page));
+    } catch (error) {
+      this.watching = false;
+      throw error;
+    }
+  }
+
+  has(id: number): boolean {
+    return this.slots.has(id);
+  }
+
+  url(id: number): string {
+    return this.slots.get(id)?.page.url() ?? "about:blank";
+  }
+
+  async createPage(width: number, height: number): Promise<number> {
+    const page = await this.spawn();
+    await page.setViewportSize({ width, height });
+    const slot = this.bind(page, this.nextId++);
+    await this.applyZoom(page, this.scale);
+    return slot.id;
+  }
+
+  async adopt(page: Page, width: number, height: number): Promise<number> {
+    this.owned.add(page);
+    await page.setViewportSize({ width, height });
+    const slot = this.bind(page, this.nextId++);
+    await this.applyZoom(page, this.scale);
+    return slot.id;
+  }
+
+  async setZoom(scale: number): Promise<void> {
+    this.scale = scale;
+    for (const slot of this.slots.values()) {
+      if (slot.closing || slot.page.isClosed()) continue;
+      await this.applyZoom(slot.page, scale);
+    }
+  }
+
+  async dismiss(page: Page): Promise<void> {
+    this.owned.add(page);
+    await page.close().catch(() => {});
+  }
+
+  async popupUrl(page: Page): Promise<string> {
+    if (page.isClosed()) return "about:blank";
+    if (page.url() !== "about:blank") return page.url();
+    await page.waitForURL((url) => url.href !== "about:blank", { timeout: 5_000 }).catch(() => {});
+    return page.isClosed() ? "about:blank" : page.url();
+  }
+
+  async closePage(id: number): Promise<void> {
+    const slot = this.slots.get(id);
+    if (!slot) return;
+    slot.closing = true;
+    this.slots.delete(id);
+    this.navCounts.delete(id);
+    await slot.page.close().catch(() => {});
+  }
+
+  async goto(id: number, url: string): Promise<void> {
+    await this.withNavTimeout(() => this.page(id).goto(url, { waitUntil: "load", timeout: 0 }));
+  }
+
+  async back(id: number): Promise<void> {
+    await this.withNavTimeout(() => this.page(id).goBack({ waitUntil: "load", timeout: 0 }));
+  }
+
+  async forward(id: number): Promise<void> {
+    await this.withNavTimeout(() => this.page(id).goForward({ waitUntil: "load", timeout: 0 }));
+  }
+
+  async reload(id: number): Promise<void> {
+    await this.withNavTimeout(() => this.page(id).reload({ waitUntil: "load", timeout: 0 }));
+  }
+
+  mainNavCount(id: number): number {
+    return this.navCounts.get(id) ?? 0;
+  }
+
+  // Poll without a CDP command. A screenshot or load-state wait before the
+  // document commits keeps the new page from replacing the previous frame.
+  async waitForNewerNav(id: number, seen: number): Promise<void> {
+    const deadline = Date.now() + NAV_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const slot = this.slots.get(id);
+      if (!slot || slot.page.isClosed() || this.closed) return;
+      if ((this.navCounts.get(id) ?? 0) > seen) {
+        await slot.page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {});
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  async resize(id: number, width: number, height: number): Promise<void> {
+    await this.page(id).setViewportSize({ width, height });
+  }
+
+  async scrollTo(id: number, x: number, y: number): Promise<void> {
+    await this.page(id).evaluate(
+      ({ x, y }) => {
+        const root = document.documentElement;
+        const maxX = Math.max(0, root.scrollWidth - window.innerWidth);
+        const maxY = Math.max(0, root.scrollHeight - window.innerHeight);
+        const nextX = Math.min(Math.max(0, x), maxX);
+        const nextY = Math.min(Math.max(0, y), maxY);
+        window.scrollTo(nextX, nextY);
+      },
+      { x, y },
+    );
+  }
+
+  async find(id: number, query: string, index: number): Promise<{ total: number; index: number }> {
+    const page = this.slots.get(id)?.page;
+    if (!page || page.isClosed()) return { total: 0, index: 0 };
+    return page.evaluate(
+      ({ query, index }) => {
+        const needle = query.toLowerCase();
+        const textTypes = new Set(["text", "search", "url", "password", "email", "number", "tel"]);
+        type Hit =
+          | { kind: "text"; node: Text; start: number; end: number }
+          | { kind: "field"; element: HTMLInputElement | HTMLTextAreaElement; start: number; end: number };
+        const hits: Hit[] = [];
+
+        function skipped(element: Element): boolean {
+          for (let current: Element | null = element; current; current = current.parentElement) {
+            const tag = current.tagName;
+            if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEMPLATE") return true;
+            const style = getComputedStyle(current);
+            if (style.display === "none" || style.visibility === "hidden") return true;
+          }
+          return false;
+        }
+
+        function add(haystack: string, push: (start: number, end: number) => void): void {
+          if (needle.length === 0) return;
+          let from = 0;
+          while (from <= haystack.length) {
+            const at = haystack.indexOf(needle, from);
+            if (at < 0) return;
+            push(at, at + needle.length);
+            from = at + needle.length;
+          }
+        }
+
+        function visit(node: Node): void {
+          if (node instanceof Element) {
+            if (skipped(node)) return;
+            if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+              if (node instanceof HTMLTextAreaElement || textTypes.has(node.type)) {
+                add(node.value.toLowerCase(), (start, end) => hits.push({ kind: "field", element: node, start, end }));
+              }
+              return;
+            }
+          } else if (node instanceof Text) {
+            add(node.data.toLowerCase(), (start, end) => hits.push({ kind: "text", node, start, end }));
+          }
+          for (const child of node.childNodes) visit(child);
+        }
+
+        function reveal(rect: DOMRect): void {
+          const viewW = window.innerWidth;
+          const viewH = window.innerHeight;
+          const root = document.documentElement;
+          const maxX = Math.max(0, root.scrollWidth - viewW);
+          const maxY = Math.max(0, root.scrollHeight - viewH);
+          let x = window.scrollX;
+          let y = window.scrollY;
+          const left = rect.left + x;
+          const top = rect.top + y;
+          const right = left + Math.max(rect.width, 0);
+          const bottom = top + Math.max(rect.height, 0);
+          if (rect.width >= viewW) x = left;
+          else if (left < x) x = left;
+          else if (right > x + viewW) x = right - viewW;
+          if (rect.height >= viewH) y = top;
+          else if (top < y) y = top;
+          else if (bottom > y + viewH) y = bottom - viewH;
+          const nextX = Math.min(Math.max(0, Math.round(x)), maxX);
+          const nextY = Math.min(Math.max(0, Math.round(y)), maxY);
+          window.scrollTo(nextX, nextY);
+        }
+
+        if (document.body) visit(document.body);
+        window.getSelection()?.removeAllRanges();
+        if (hits.length === 0) return { total: 0, index: 0 };
+        let chosen = index;
+        if (chosen > hits.length) chosen = 1;
+        else if (chosen < 1) chosen = hits.length;
+        const hit = hits[chosen - 1];
+        if (!hit) return { total: hits.length, index: 0 };
+        if (hit.kind === "text") {
+          const range = document.createRange();
+          range.setStart(hit.node, hit.start);
+          range.setEnd(hit.node, hit.end);
+          const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
+          reveal(rect);
+          window.getSelection()?.addRange(range);
+        } else {
+          reveal(hit.element.getBoundingClientRect());
+          try {
+            hit.element.setSelectionRange(hit.start, hit.end);
+          } catch {
+            // Some input types cannot select a range. The match is still scrolled into view.
+          }
+        }
+        return { total: hits.length, index: chosen };
+      },
+      { query, index },
+    );
+  }
+
+  async clearFind(id: number): Promise<void> {
+    const page = this.slots.get(id)?.page;
+    if (!page || page.isClosed()) return;
+    await page.evaluate(() => {
+      window.getSelection()?.removeAllRanges();
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+        const at = active.selectionStart ?? 0;
+        active.setSelectionRange(at, at);
+      }
+    });
+  }
+
+  async move(id: number, x: number, y: number): Promise<void> {
+    await this.page(id).mouse.move(x, y);
+  }
+
+  async click(id: number, x: number, y: number, button: number): Promise<void> {
+    const page = this.page(id);
+    const name = button === 3 ? "right" : button === 2 ? "middle" : "left";
+    const before = page.url();
+    let requested = false;
+    const onRequest = () => {
+      requested = true;
+    };
+    page.on("request", onRequest);
+    try {
+      await page.mouse.click(x, y, { button: name });
+      // The document route is delivered only while no CDP command is in flight.
+      // Idle here until that handler starts, then let it finish before settle
+      // takes another screenshot. A page command in between leaves the link unfollowed.
+      const deadline = Date.now() + 1_000;
+      const idleLimit = Date.now() + 50;
+      while (Date.now() < deadline) {
+        if (page.isClosed()) return;
+        if (this.routeActive > 0 || page.url() !== before) break;
+        if (!requested && Date.now() >= idleLimit) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await this.waitForRoutes();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (page.isClosed() || message.includes("Download is starting")) return;
+      throw error;
+    } finally {
+      page.off("request", onRequest);
+    }
+  }
+
+  async settle(id: number): Promise<void> {
+    const page = this.slots.get(id)?.page;
+    if (!page || page.isClosed()) return;
+    await page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {});
+  }
+
+  async type(id: number, text: string): Promise<void> {
+    await this.page(id).keyboard.insertText(text);
+  }
+
+  async press(id: number, name: string): Promise<void> {
+    const key = KEYS[name];
+    if (!key) throw new Error("unknown key");
+    await this.page(id).keyboard.press(key);
+  }
+
+  async capture(id: number): Promise<Capture> {
+    const page = this.page(id);
+    const model = await this.readModel(page);
+    const history = await this.historyFlags(page);
+    const png = new Uint8Array(
+      await page.screenshot({
+        type: "png",
+        animations: "disabled",
+        caret: "hide",
+        scale: "device",
+      }),
+    );
+    const size = pngSize(png);
+    const title = await page.title();
+    return {
+      url: page.url(),
+      title,
+      canBack: history.canBack,
+      canForward: history.canForward,
+      contentWidth: model.contentWidth,
+      contentHeight: model.contentHeight,
+      scrollable: model.scrollable,
+      png,
+      width: size.width,
+      height: size.height,
+      areas: model.areas,
+      focus: model.focus,
+    };
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    const reject = this.navReject;
+    this.clearNavTimer();
+    this.navReject = null;
+    reject?.(new Error("navigation timed out"));
+    for (const slot of this.slots.values()) slot.closing = true;
+    this.slots.clear();
+    this.navCounts.clear();
+    await this.waitForRoutes();
+    await this.context?.close().catch(() => {});
+    this.context = null;
+    this.credentials.clear();
+  }
+
+  private noteRoute(work: Promise<void>): void {
+    this.routeActive += 1;
+    void work.finally(() => {
+      this.routeActive -= 1;
+      if (this.routeActive === 0) {
+        const waiters = this.routeWaiters;
+        this.routeWaiters = [];
+        for (const waiter of waiters) waiter();
+      }
+    });
+  }
+
+  private async waitForRoutes(): Promise<void> {
+    if (this.routeActive === 0) return;
+    await new Promise<void>((resolve) => {
+      this.routeWaiters.push(resolve);
+    });
+  }
+
+  private async handleRoute(route: Route): Promise<void> {
+    try {
+      const request = route.request();
+      if (!allowedTarget(request.url())) {
+        await route.abort();
+        return;
+      }
+      // Only document navigations on this server are fetched. A Basic 401 has to pause
+      // here, before the page paints, so AUTH can resolve without joining the command queue.
+      // Other http(s) pages load in Chromium, including their redirects and subresources.
+      const onServer = sameServer(request.url(), this.origin);
+      if (!this.authenticate || !onServer || !httpDocument(request.url(), request.resourceType())) {
+        await this.continueRequest(route);
+        return;
+      }
+      await this.fulfillDocument(route);
+    } catch {
+      await route.abort().catch(() => {});
+    }
+  }
+
+  private async continueRequest(route: Route): Promise<void> {
+    const request = route.request();
+    if (!this.authenticate) {
+      await route.continue();
+      return;
+    }
+    let origin = "";
+    try {
+      origin = new URL(request.url()).origin;
+    } catch {
+      await route.continue();
+      return;
+    }
+    const authorization = this.credentials.get(origin);
+    if (!authorization) {
+      await route.continue();
+      return;
+    }
+    await route.continue({ headers: { ...request.headers(), authorization } });
+  }
+
+  private async fulfillDocument(route: Route): Promise<void> {
+    const request = route.request();
+    const origin = new URL(request.url()).origin;
+    const cached = this.credentials.get(origin);
+    const first = cached
+      ? await route.fetch({ headers: { ...request.headers(), authorization: cached } })
+      : await route.fetch();
+    const challenge = basicRealm(first.headers()["www-authenticate"]);
+    if (first.status() !== 401 || challenge === null || this.closed) {
+      await route.fulfill({ response: first });
+      return;
+    }
+    if (cached) this.credentials.delete(origin);
+    const pageId = this.requestPageId(request);
+    if (pageId === null) {
+      await route.fulfill({ response: first });
+      return;
+    }
+    // The sign-in dialog can stay open longer than the navigation budget.
+    // Pause that timer for the challenge, then allow a fresh budget for the load.
+    this.clearNavTimer();
+    let authorization: string | null;
+    try {
+      authorization = await this.hooks.onBasicChallenge(pageId, challenge);
+    } finally {
+      this.armNavTimer();
+    }
+    if (!authorization || this.closed) {
+      await route.fulfill({ response: first });
+      return;
+    }
+    const second = await route.fetch({
+      headers: { ...request.headers(), authorization },
+    });
+    if (second.status() === 401) {
+      await route.fulfill({ response: second });
+      return;
+    }
+    this.credentials.set(origin, authorization);
+    await route.fulfill({ response: second });
+  }
+
+  private requestPageId(request: { frame(): { page(): Page } }): number | null {
+    try {
+      return this.idOf(request.frame().page());
+    } catch {
+      return null;
+    }
+  }
+
+  private async attach(width: number, height: number, scale: number): Promise<void> {
+    this.watching = false;
+    const context = await this.browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: 1,
+      acceptDownloads: true,
+      reducedMotion: "reduce",
+      userAgent: chromeUserAgent(this.browser.version()),
+    });
+    await context.route("**/*", (route) => {
+      const pending = this.handleRoute(route);
+      this.noteRoute(pending);
+      return pending;
+    });
+    context.on("page", (page) => this.observe(page));
+    this.context = context;
+    this.scale = scale;
+    if (this.watchChanges) await this.ensureWatch();
+  }
+
+  private reportChange(page: Page): void {
+    const id = this.idOf(page);
+    if (id === null || this.closed) return;
+    this.hooks.onPageChanged(id);
+  }
+
+  private async applyZoom(page: Page, scale: number): Promise<void> {
+    const zoom = String(scale);
+    await page.addInitScript((value: string) => {
+      const apply = () => {
+        const root = document.documentElement;
+        if (root) root.style.zoom = value;
+      };
+      apply();
+      document.addEventListener("DOMContentLoaded", apply);
+    }, zoom);
+    if (page.isClosed()) return;
+    await page
+      .evaluate((value: string) => {
+        const root = document.documentElement;
+        if (root) root.style.zoom = value;
+      }, zoom)
+      .catch(() => {});
+  }
+
+  private async spawn(): Promise<Page> {
+    const context = this.context;
+    if (!context) throw new Error("browser context is closed");
+    this.creating += 1;
+    try {
+      const page = await context.newPage();
+      this.owned.add(page);
+      await this.applyChromeIdentity(page);
+      return page;
+    } finally {
+      this.creating -= 1;
+    }
+  }
+
+  private async applyChromeIdentity(page: Page): Promise<void> {
+    if (page.isClosed()) return;
+    let client = this.identityClients.get(page);
+    if (!client) {
+      client = await page.context().newCDPSession(page);
+      this.identityClients.set(page, client);
+    }
+    const version = this.browser.version();
+    await client.send("Emulation.setUserAgentOverride", {
+      userAgent: chromeUserAgent(version),
+      userAgentMetadata: chromeUserAgentMetadata(version),
+    });
+  }
+
+  private observe(page: Page): void {
+    if (!(this.creating > 0 || this.owned.has(page))) void this.applyChromeIdentity(page).catch(() => {});
+    if (this.closed || this.creating > 0 || this.owned.has(page) || this.idOf(page) !== null) return;
+    const opener = page.opener();
+    this.hooks.onForeignPage(page, opener ? this.idOf(opener) : null);
+  }
+
+  private bind(page: Page, id: number): PageSlot {
+    const slot: PageSlot = { id, page, closing: false };
+    this.slots.set(id, slot);
+    page.setDefaultTimeout(15_000);
+    page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return;
+      this.navCounts.set(id, (this.navCounts.get(id) ?? 0) + 1);
+    });
+    page.on("dialog", (dialog) => {
+      void dialog.dismiss();
+    });
+    page.on("download", (download) => {
+      try {
+        this.hooks.onDownload(id, download);
+      } catch (error) {
+        console.error("prp download failed", error instanceof Error ? error.message : "error");
+        void download.cancel().catch(() => {});
+      }
+    });
+    page.on("filechooser", (chooser) => {
+      try {
+        this.hooks.onFileChooser(id, chooser);
+      } catch (error) {
+        console.error("prp upload failed", error instanceof Error ? error.message : "error");
+        void chooser.setFiles([]).catch(() => {});
+      }
+    });
+    page.on("close", () => {
+      const current = this.slots.get(id);
+      if (!current || current.closing || this.closed) return;
+      this.slots.delete(id);
+      this.navCounts.delete(id);
+      this.hooks.onBrowserClosed(id);
+    });
+    return slot;
+  }
+
+  private armNavTimer(): void {
+    if (!this.navReject || this.navTimer !== null) return;
+    const generation = this.navGeneration;
+    this.navTimer = setTimeout(() => {
+      if (generation !== this.navGeneration) return;
+      this.navTimer = null;
+      const reject = this.navReject;
+      this.navReject = null;
+      reject?.(new Error("navigation timed out"));
+    }, NAV_TIMEOUT_MS);
+  }
+
+  private clearNavTimer(): void {
+    this.navGeneration += 1;
+    if (this.navTimer !== null) clearTimeout(this.navTimer);
+    this.navTimer = null;
+  }
+
+  // Playwright's own timeout stays off (timeout 0) so only this timer runs.
+  // fulfillDocument clears it while a Basic challenge is waiting.
+  private async withNavTimeout(work: () => Promise<unknown>): Promise<void> {
+    let rejectTimer: ((error: Error) => void) | null = null;
+    const timed = new Promise<never>((_, reject) => {
+      rejectTimer = reject;
+    });
+    this.navReject = (error) => rejectTimer?.(error);
+    this.armNavTimer();
+    const pending = Promise.resolve().then(work);
+    void pending.catch(() => {});
+    try {
+      await Promise.race([pending, timed]);
+    } finally {
+      this.clearNavTimer();
+      this.navReject = null;
+    }
+  }
+
+  private page(id: number): Page {
+    const slot = this.slots.get(id);
+    if (!slot || slot.page.isClosed()) throw new Error("unknown page");
+    return slot.page;
+  }
+
+  private idOf(page: Page): number | null {
+    for (const slot of this.slots.values()) {
+      if (slot.page === page) return slot.id;
+    }
+    return null;
+  }
+
+  private async historyFlags(page: Page): Promise<{ canBack: number; canForward: number }> {
+    const context = this.context;
+    if (!context) return { canBack: 0, canForward: 0 };
+    const session = await context.newCDPSession(page);
+    try {
+      const nav = await session.send("Page.getNavigationHistory");
+      return {
+        canBack: nav.currentIndex > 0 ? 1 : 0,
+        canForward: nav.currentIndex < nav.entries.length - 1 ? 1 : 0,
+      };
+    } catch {
+      return { canBack: 0, canForward: 0 };
+    } finally {
+      await session.detach().catch(() => {});
+    }
+  }
+
+  private async readModel(page: Page): Promise<PageModel> {
+    return page.evaluate(() => {
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const root = document.documentElement;
+      const contentWidth = Math.max(0, Math.round(root.scrollWidth));
+      const contentHeight = Math.max(0, Math.round(root.scrollHeight));
+      const scrollable = contentWidth > viewportWidth || contentHeight > viewportHeight ? 1 : 0;
+      const areaType = (node: Element): string => {
+        if (node instanceof HTMLAnchorElement) return "a";
+        if (node instanceof HTMLTextAreaElement) return "textarea";
+        if (node instanceof HTMLSelectElement) return "select";
+        if (node instanceof HTMLButtonElement) return "button";
+        if (node instanceof HTMLInputElement && /^[a-z0-9-]+$/.test(node.type)) return node.type;
+        const tag = node.tagName.toLowerCase();
+        return /^[a-z0-9-]+$/.test(tag) ? tag : "input";
+      };
+      const nodes = Array.from(document.querySelectorAll("a, button, input, textarea, select"));
+      const areas: Array<{
+        id: number;
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        type: string;
+        href?: string;
+      }> = [];
+      let focus: number | "none" = "none";
+      const active = document.activeElement;
+      const textTypes = new Set(["text", "search", "url", "password", "email", "number", "tel"]);
+      for (const node of nodes) {
+        if (!(node instanceof HTMLElement)) continue;
+        const rect = node.getBoundingClientRect();
+        const left = Math.max(0, rect.left);
+        const top = Math.max(0, rect.top);
+        const right = Math.min(viewportWidth, rect.right);
+        const bottom = Math.min(viewportHeight, rect.bottom);
+        const w = Math.round(right - left);
+        const h = Math.round(bottom - top);
+        if (w < 1 || h < 1) continue;
+        const id = areas.length;
+        const type = areaType(node);
+        const area: {
+          id: number;
+          x: number;
+          y: number;
+          w: number;
+          h: number;
+          type: string;
+          href?: string;
+        } = {
+          id,
+          x: Math.round(left),
+          y: Math.round(top),
+          w,
+          h,
+          type,
+        };
+        if (node instanceof HTMLAnchorElement && node.getAttribute("href")) {
+          try {
+            const href = new URL(node.href).href;
+            if (!href.includes(" ") && href.length <= 512) area.href = href;
+          } catch {
+            // Leave the region without an href.
+          }
+        }
+        areas.push(area);
+        const textEntry =
+          (node instanceof HTMLInputElement && textTypes.has(node.type)) ||
+          node instanceof HTMLTextAreaElement ||
+          node instanceof HTMLSelectElement ||
+          node.isContentEditable;
+        if (node === active && textEntry) focus = id;
+      }
+      return { contentWidth, contentHeight, scrollable, areas, focus };
+    });
+  }
+}

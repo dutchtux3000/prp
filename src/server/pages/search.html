@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Search</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #ffffff; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      body { width: 320px; height: 800px; position: relative; }
+      .hit {
+        position: absolute;
+        left: 0;
+        width: 120px;
+        height: 80px;
+        margin: 0;
+        overflow: hidden;
+        font: 16px/20px monospace;
+        color: transparent;
+      }
+      #one { top: 0; background: #ff0000; }
+      #two { top: 100px; background: #00ff00; }
+      #three { top: 480px; background: #ff00ff; }
+      #phrase { position: absolute; left: 140px; top: 16px; margin: 0; color: #000000; font: 16px/20px sans-serif; }
+      #field { position: absolute; left: 140px; top: 48px; }
+    </style>
+  </head>
+  <body>
+    <p id="one" class="hit">alpha</p>
+    <p id="two" class="hit">alpha</p>
+    <p id="three" class="hit">alpha</p>
+    <p id="phrase">beta gamma</p>
+    <input id="field" type="text" value="token">
+    <script>var alpha = 1;</script>
+  </body>
+</html>

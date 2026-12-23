@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>UA</title>
+  </head>
+  <body>
+    <pre id="ua"></pre>
+    <script>
+      const brands = navigator.userAgentData
+        ? navigator.userAgentData.brands.map((item) => item.brand).join(",")
+        : "";
+      const text = [navigator.userAgent, brands, "webdriver=" + navigator.webdriver].join(" | ");
+      document.title = text;
+      document.getElementById("ua").textContent = text;
+    </script>
+  </body>
+</html>

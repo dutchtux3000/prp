@@ -1,0 +1,16 @@
+# Local linux/amd64 run. The port is published only on the host loopback.
+# tini is already PID 1. The seccomp profile adds the user-namespace calls
+# Chromium's sandbox needs, and /dev/shm is 1g.
+#
+#   docker compose up --build
+
+services:
+  prp:
+    image: prp:local
+    build: .
+    container_name: prp
+    ports:
+      - "127.0.0.1:4173:4173"
+    shm_size: 1gb
+    security_opt:
+      - seccomp:docker/seccomp_profile.json

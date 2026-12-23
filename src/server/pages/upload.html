@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Upload</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #ffffff; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      #swatch { position: absolute; left: 0; top: 0; width: 80px; height: 80px; background: #ff0000; }
+      #file { position: absolute; left: 100px; top: 20px; width: 180px; height: 32px; margin: 0; box-sizing: border-box; }
+    </style>
+  </head>
+  <body>
+    <div id="swatch"></div>
+    <input id="file" type="file" aria-label="Upload">
+    <script>
+      const input = document.getElementById("file");
+      const swatch = document.getElementById("swatch");
+      input.addEventListener("change", async () => {
+        const file = input.files && input.files[0];
+        if (!file) {
+          swatch.style.background = "#ff0000";
+          return;
+        }
+        const text = await file.text();
+        swatch.style.background = file.name === "hello.txt" && text === "hello prp\n" ? "#0000ff" : "#00ff00";
+      });
+    </script>
+  </body>
+</html>

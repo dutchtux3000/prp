@@ -1,0 +1,501 @@
+---
+title: Page Render Protocol (PRP)
+version: 1
+status: Draft
+date: 2026-12-17
+---
+
+# Page Render Protocol (PRP)
+## Version 1
+
+### Abstract
+
+This document specifies the Page Render Protocol (PRP), a simple line-oriented protocol carried over WebSocket. PRP allows a client to control and receive a rendered view of one or more web pages hosted in a remote browser. Images are transferred as binary WebSocket frames; all control information uses space-separated text lines. The protocol is designed to be easy to implement on constrained clients while remaining extensible through features and preferences.
+
+### Status of This Memo
+
+This document is a draft specification of PRP version 1.
+
+### 1. Introduction
+
+PRP provides a remote-browser session in which:
+
+- A session may contain multiple pages (tabs or windows).
+- Each page has its own viewport size.
+- The client controls scroll position and receives only the visible portion of each page.
+- Image format, color depth, update behaviour, and other options are negotiated.
+- Binary transfers (images) use WebSocket binary frames. Downloads and uploads use plain HTTP streams whose lifetime is tied to the WebSocket session.
+
+### 2. Terminology
+
+- **Session**: A server-side browser context associated with one WebSocket connection. Identified by a `session_id`.
+- **Page**: A single browser tab or window inside a session, identified by a non-negative integer `page_id`.
+- **Viewport**: The rectangular region the client wishes to see for a given page.
+- **Content size**: The full scrollable dimensions of a page.
+- **Feature**: An optional capability advertised during handshake.
+
+### 3. Transport
+
+PRP uses a single WebSocket connection per session.
+
+- Text frames carry protocol lines (UTF-8, each terminated by `\n` / 0x0A).
+- Binary frames carry image data.
+- A binary frame always immediately follows the `FRAME` (or `TEST`) line that describes it and contains exactly the number of bytes stated in that line.
+- WebSocket message boundaries define the end of each binary transfer.
+
+### 4. Message Format
+
+Every text message is a single line of the form:
+
+```
+COMMAND [arg ...]
+```
+
+- Arguments are separated by single spaces.
+- Numeric fields are decimal integers (or floats where noted).
+- Except where explicitly noted, argument values MUST NOT contain spaces.
+- Unknown commands MUST be ignored.
+- Lines are processed in order.
+
+### 5. Protocol Version
+
+The current version is **1**.
+
+The version is supplied as the first argument of the `HELLO` command. A server that does not support the offered version MUST send an `ERROR` and close the connection.
+
+### 6. Handshake and Session Establishment
+
+#### 6.1. Client → Server
+
+```
+HELLO version width height [scale] [session_id]
+FEATURES feature ...
+FORMATS format ...
+PREFER key value
+READY
+```
+
+- `version` MUST be `1`.
+- `width` and `height` define the initial viewport for the first page.
+- `scale`, when present, is the initial zoom for the session. `1` is normal size.
+- `session_id`, if present, requests resumption of an existing session.
+- `FEATURES`, `FORMATS`, and `PREFER` MAY follow `HELLO` in any order.
+- The client MUST end the offer with `READY`. The server MUST NOT send `SESSION` before it receives `READY`.
+- The server MAY close the connection if `READY` does not arrive before its handshake timeout.
+- A server that rejects the offered version MUST send `ERROR` and close the connection without waiting for `READY`.
+
+#### 6.2. Server → Client
+
+```
+SESSION session_id
+FEATURES feature ...
+FORMATS format ...
+PAGE page_id url
+```
+
+- The server sends this answer after `READY`.
+- The server returns the negotiated subset of features and formats.
+- A new session receives an initial page (normally `about:blank`).
+- On successful resume the server sends `PAGES` followed by one `PAGE` line per existing page, then a snapshot of each page.
+
+#### 6.3. Features
+
+Features are short tokens. Both sides advertise support; only the intersection is used.
+
+**Base protocol (always available, no feature flag required):**
+
+- History (`BACK`, `FORWARD`, `RELOAD`, `HISTORY`)
+- Ping (`PING` / `PONG`)
+- Shutdown (`SHUTDOWN`, `QUIT`)
+
+**Optional features:**
+
+| Feature    | Meaning                                      |
+|------------|----------------------------------------------|
+| `scroll`   | Client-driven scrolling and `SIZE`           |
+| `multipage`| Multiple pages                               |
+| `partial`  | Partial frame updates                        |
+| `resume`   | Session resumption                           |
+| `search`   | In-page search                               |
+| `updates`  | Server-initiated change notifications        |
+| `newpage`  | Control of new tabs/windows                  |
+| `auth`     | Authentication                               |
+| `upload`   | File upload                                  |
+
+#### 6.4. Preferences
+
+```
+PREFER key value
+```
+
+May be sent multiple times. Defined keys:
+
+| Key       | Example values       | Meaning                                      |
+|-----------|----------------------|----------------------------------------------|
+| `format`  | `ab8`, `png`         | Preferred image format                       |
+| `colors`  | `2`, `16`, `216`, `256` | Maximum colors (WRP-style)                |
+| `quality` | `75`                 | JPEG quality (1–100)                         |
+| `dither`  | `d`, `n`, `p`        | Dither mode                                  |
+| `scale`   | `1.0`                | Default zoom                                 |
+| `updates` | `off`, `on`, `2`     | Update push policy                           |
+| `newpage` | `allow`, `block`, `samepage` | New-tab/window policy               |
+
+#### 6.5. Resume
+
+Requires feature `resume`. The server advertises `resume` only when the client offers it.
+
+- A fourth `HELLO` argument is `scale` when it is a decimal, and `session_id` otherwise. When both are present, `scale` is fourth and `session_id` is fifth.
+- `session_id` is an unguessable bearer token for a session this server created for the same origin.
+- The server retains a session only after `resume` was negotiated and the socket closes without `QUIT` or a server shutdown. That close revokes download and upload grants. The browser context, page ids, URLs, and viewports are kept for 60 seconds.
+- `QUIT`, server shutdown, and a failed handshake discard the session at once.
+- `HELLO` width, height, and scale are validated on resume and do not replace the retained viewports. The new offer negotiates features and formats again. The same `SESSION` id is returned, then `PAGES` and `PAGE`, then a snapshot of each page.
+- A connection that presents a live session id becomes the owner. The previous socket is closed with `SHUTDOWN resumed`.
+- An unknown, expired, or discarded id is `ERROR resume failed`, and the server closes the connection. The error does not distinguish those cases.
+- The next disconnect is retained only when the new handshake also negotiated `resume`.
+
+### 7. Page Management
+
+**Client → Server**
+
+```
+NEWPAGE
+LIST
+CLOSE page_id
+```
+
+**Server → Client**
+
+```
+PAGES count
+PAGE page_id url
+```
+
+- `LIST` is available in every session, including one that did not negotiate `multipage`. The server sends `PAGES n` followed by exactly `n` `PAGE` lines in ascending page id order.
+- `NEWPAGE` and `CLOSE` require negotiated `multipage`. Otherwise the server sends `ERROR multipage is not negotiated` and does not change the page set.
+- Page ids are session-scoped integers starting at 0. A closed id is not reused. A command for an unknown id sends `ERROR unknown page`.
+- The initial page uses the `HELLO` viewport. `NEWPAGE` creates `about:blank` with the current viewport and scale of page 0, or of the lowest remaining page id when page 0 is already closed. The server announces that page with one spontaneous `PAGE` line, then that page's title, history, size, frame, map, focus, and status.
+- `CLOSE` of the only remaining page sends `ERROR page_id cannot close the last page`. After any other close, the server sends a `PAGES` snapshot of the pages that remain.
+- A `PAGE` line that is not part of a `PAGES` batch announces a new page. A `PAGES` batch replaces the page set. The batch is the reply to `LIST` or the notice that a page closed.
+- If the browser closes the last page, the server creates a replacement `about:blank` page and announces it with a spontaneous `PAGE` line.
+- The server MAY refuse `NEWPAGE` with `ERROR too many pages`.
+- `PREFER newpage` is honored only when `newpage` is negotiated. The value is `allow` (the default), `block`, or `samepage`. Any other value leaves the default in place.
+- Without negotiated `newpage`, the server closes tabs and windows the browser opens. An explicit `NEWPAGE` still creates a page when `multipage` is negotiated.
+- `allow` creates a page for a browser-opened tab or window. The page uses the opener's viewport, or page 0's viewport when the opener is gone, and is announced with a spontaneous `PAGE` line.
+- `block` ignores `NEWPAGE`. Browser-opened tabs and windows are closed and are not announced.
+- `samepage` ignores `NEWPAGE` because that command has no URL. A browser-opened tab navigates its opener instead, or the lowest remaining page id when the opener is gone, and the new tab is closed. The destination follows the same rules as `NAV`. The server does not announce a new page.
+
+### 8. Navigation and History
+
+**Client → Server**
+
+```
+NAV page_id url
+BACK page_id
+FORWARD page_id
+RELOAD page_id
+```
+
+**Server → Client**
+
+```
+STATUS page_id loading url
+TITLE page_id text
+HISTORY page_id can_back can_forward
+```
+
+- `loading` is `0` or `1`.
+- `TITLE` text may contain spaces (remainder of the line).
+- `can_back` / `can_forward` are `0` or `1`.
+- `RELOAD` reloads the current document for that page. It needs no feature flag. The server sends `STATUS` with `loading` 1 and the current URL, drops any active search on that page, then sends a snapshot when the reload finishes.
+- A failed reload sends `ERROR` with that page id and the text `navigation failed`, then `STATUS` with `loading` 0 and the current URL.
+- An unknown page id sends `ERROR unknown page`.
+
+### 9. Viewport, Scrolling and Size
+
+Viewport is **per page**.
+
+**Client → Server**
+
+```
+VIEW page_id width height [scale]
+SCROLL page_id scroll_x scroll_y
+```
+
+**Server → Client**
+
+```
+SIZE page_id content_width content_height scrollable
+```
+
+- `scrollable` is `1` if the content is larger than the viewport in at least one dimension, otherwise `0`.
+- Optional `scale` sets the session zoom. `1` is normal size. `2` draws every page twice as large inside its current viewport. Width and height do not change, and the frame has one pixel per viewport pixel.
+- Coordinates in `FRAME`, `MAP`, and `AREA` are relative to the current viewport of that page.
+- The server MUST only transmit content that intersects the current viewport.
+
+### 10. Mouse and Keyboard
+
+**Client → Server**
+
+```
+MOUSE page_id x y
+CLICK page_id x y [button]
+TYPE page_id text with spaces allowed
+KEY page_id name
+```
+
+- `MOUSE` enables hover. Clients SHOULD throttle (e.g. ≤ 20 messages/second).
+- `TYPE`: everything after `page_id` is the text (spaces allowed).
+- `KEY` names include `enter`, `backspace`, `tab`, `escape`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`, etc.
+- `button` defaults to `1` (left).
+
+**Server → Client**
+
+```
+FOCUS page_id area_id
+FOCUS page_id none
+```
+
+- Clients SHOULD send `TYPE` and `KEY` only when the latest `FOCUS` for that page is not `none`.
+- The server ignores keyboard input when focus is `none`.
+
+### 11. Images and Maps
+
+**Server → Client**
+
+```
+FRAME page_id format width height length [x y]
+```
+
+Immediately followed by a binary WebSocket frame of exactly `length` bytes.
+
+- Optional `x y` indicate a partial (dirty-rectangle) update inside the viewport.
+- Multiple `FRAME` lines may be sent for one logical update.
+- The server advertises `partial` only when the client offers it.
+- Without negotiated `partial`, `x y` is omitted and `width` and `height` are the full viewport image.
+- With negotiated `partial`, the first frame for a page is a full viewport image. `VIEW` starts again with a full viewport image. After that, a snapshot whose pixels changed in a smaller rectangle sends one `FRAME`. Its `width` and `height` are the rectangle, and its `x y` is the rectangle's top-left corner in the same pixel grid as the full frame. That grid is the viewport. Zoom changes how large the page is drawn inside the viewport and does not change the grid.
+- A change that covers the whole viewport is a full frame. A snapshot with no pixel change omits `FRAME`.
+- The client draws a partial frame on top of the previous composite for that page and keeps the composite when it switches pages.
+
+```
+MAP page_id count
+AREA page_id id x y w h type [href]
+```
+
+- Exactly `count` `AREA` lines follow a `MAP`.
+- `type` examples: `a`, `button`, `input`, `textarea`, `select`, `scroll`.
+- `href` is optional and MUST NOT contain spaces.
+
+**Format test (client → server):**
+
+```
+TEST format
+```
+
+Server replies with:
+
+```
+TEST format width height length
+```
+
+followed by a binary test image. Used by the client to measure decode speed.
+
+Supported format tokens (non-exhaustive): `png`, `jpeg`, `gif`, `gip`, `abm`, `abm3`, `ab8`.
+
+- The server advertises the intersection of the client's `FORMATS` offer and the formats it implements, in the order `png`, `jpeg`. An omitted offer means `png`. If the intersection is empty, the server sends `ERROR no common image format` and closes the connection.
+- `PREFER format` selects the frame format when that token was negotiated. Otherwise the server uses the first negotiated format. A value it does not implement is ignored.
+- `PREFER quality` is an integer from 1 to 100 and applies to `jpeg`. The default is 75. Any other value is ignored.
+- `PREFER colors` is `2`, `16`, `216`, or `256`. It limits the palette before encoding. Omitted means full color. Any other value is ignored.
+- `PREFER dither` is `n` (nearest, the default), `d` (Floyd–Steinberg, left to right), or `p` (4×4 ordered). It applies only when `colors` is set. Any other value is ignored.
+- Palettes are fixed. `2` is black or white by rounded luminance `0.299 R + 0.587 G + 0.114 B`, with values below 128 mapping to black. `16` is red `{0, 85, 170, 255}` and green and blue `{0, 255}`. `216` is the web-safe cube `{0, 51, 102, 153, 204, 255}` on each channel. `256` is red and green `{0, 36, 73, 109, 146, 182, 219, 255}` and blue `{0, 85, 170, 255}`. Nearest color is per channel, except `2`, which uses luminance.
+- `TEST` returns a 1×1 image of a negotiated format. A format outside the negotiated set sends `ERROR unsupported format`.
+
+### 12. Search
+
+Requires feature `search`. The server advertises `search` only when the client offers it.
+
+**Client → Server**
+
+```
+SEARCH page_id query
+NEXT page_id
+PREV page_id
+CLEAR page_id
+```
+
+**Server → Client**
+
+```
+MATCH page_id index total
+NOMATCH page_id
+```
+
+- `query` is the rest of the line after `page_id` and MAY contain spaces. An empty query matches nothing.
+- The search is a case-insensitive, non-overlapping substring over rendered text, in document order. Text in `script`, `style`, `noscript`, and `template`, and text that is not displayed, is skipped. Text-like input and textarea values are included.
+- Matches are numbered from 1. `SEARCH` selects match 1. `NEXT` and `PREV` move that selection and wrap.
+- The server scrolls the window by the smallest amount that places the selected match fully inside the viewport. A match larger than the viewport is aligned to the top or to the left.
+- A hit sends `MATCH page_id index total` and a fresh snapshot. No hit sends `NOMATCH page_id` and clears the selection.
+- `NEXT` or `PREV` with no active query sends `NOMATCH`.
+- `CLEAR` drops the query and selection and has no match reply. A snapshot follows only when a query was active.
+- Without negotiated `search`, these commands send `ERROR search is not negotiated`.
+- An unknown page id sends `ERROR unknown page`.
+
+### 13. Updates
+
+Requires feature `updates`. The server advertises `updates` only when the client offers it.
+
+**Server → Client**
+
+```
+CHANGED page_id
+```
+
+**Client → Server**
+
+```
+REFRESH page_id
+```
+
+- `PREFER updates off` is the default. `on` allows at most 4 spontaneous updates per second on each page. An integer from 1 to 30 allows that many per second. Any other value is ignored and means off.
+- A spontaneous update is a DOM change that happens outside a client command. The server sends `CHANGED page_id` and then a full snapshot. Changes that happen while a command is running are part of that command's snapshot and do not send `CHANGED`.
+- Until feature `partial` is negotiated, these snapshots are full frames. When `partial` is negotiated, the frame in a snapshot follows the dirty-rectangle rules in section 11.
+- `REFRESH` sends a full snapshot and does not send `CHANGED`. It requires negotiated `updates`.
+- Without negotiated `updates`, `REFRESH` sends `ERROR updates is not negotiated`.
+- An unknown page id sends `ERROR unknown page`.
+
+### 14. Downloads and Uploads
+
+**Downloads (base protocol)**
+
+**Server → Client**
+
+```
+DOWNLOAD page_id id filename size url
+```
+
+- The file is streamed over plain HTTP at `url`.
+- `url` MAY be a relative path. Clients resolve a relative `url` against the HTTP origin of the PRP server. Absolute URLs are also allowed.
+- Web clients MUST NOT request a transfer URL that resolves to a different origin.
+- `id` is an unguessable token bound to the live WebSocket session. The grant is single-use.
+- Aborting the HTTP transfer or closing the WebSocket MUST stop the underlying stream and revoke the grant.
+- `filename` and `url` MUST NOT contain spaces.
+- `size` may be `0` if unknown.
+
+**Uploads (feature `upload`)**
+
+Requires feature `upload`. The server advertises `upload` only when the client offers it.
+
+**Server → Client**
+
+```
+UPLOAD page_id id url
+```
+
+- A page opens a file chooser by activating a file input. When `upload` is negotiated, the server sends `UPLOAD` for that chooser. The grant follows the download rules: unguessable `id`, relative `url`, no spaces, single-use, and bound to the live session.
+- The client submits one file with `POST`. The body is the raw file bytes. `Content-Type` is the media type; omitted or invalid means `application/octet-stream`. `Content-Disposition` carries `filename`. A missing name becomes `upload`. The server keeps letters, digits, `.`, `_`, and `-` in the name.
+- A finished `POST` responds `204` and assigns that file to the input that opened the chooser.
+- `DELETE` on the same URL cancels the chooser and responds `204`.
+- Aborting a `POST` before it finishes, or closing the WebSocket, cancels the chooser and revokes the grant.
+- A later request for a used or cancelled id is `404`. Any method other than `POST` or `DELETE` is `405` and does not consume the grant.
+- A body larger than 32 MiB is `413`. The chooser is cancelled.
+- Without negotiated `upload`, the server dismisses the chooser and does not send `UPLOAD`.
+- A new chooser for the same page cancels the previous grant.
+
+### 15. Authentication
+
+Requires feature `auth`. The server advertises `auth` only when the client offers it.
+
+**Client → Server**
+
+```
+AUTH page_id scheme value
+```
+
+**Server → Client**
+
+```
+AUTHREQ page_id scheme realm
+```
+
+- `scheme` is a token. `realm` and `value` are the rest of the line and MAY contain spaces. None of these fields contain a newline.
+- The implemented scheme is `basic`, sent in lowercase. A `401` whose challenge is not Basic is delivered to the page and does not send `AUTHREQ`.
+- For `basic`, `value` is `username:password`, split on the first colon. The password MAY contain colons and spaces. An empty `value` cancels the challenge and the page receives the original `401`.
+- Without negotiated `auth`, the server does not send `AUTHREQ`. The page receives the `401`.
+- With negotiated `auth`, a Basic `401` sends one `AUTHREQ` for that page, origin, and realm. Later `401` responses for the same challenge wait on that answer. After `AUTH`, the server retries the request with `Authorization: Basic`. Accepted credentials are attached to later requests to that origin.
+- A `401` after credentials were sent drops those credentials and delivers that `401`. The server does not retry a failed password on its own. A later request MAY prompt again.
+- `AUTH` for an unknown page is `ERROR unknown page`. Without negotiated `auth`, `AUTH` is `ERROR auth is not negotiated`. `AUTH` when nothing is pending is `ERROR no authentication is requested`. A scheme other than `basic` is `ERROR unsupported scheme` and does not answer a pending Basic challenge.
+- Closing the session, or recreating the browser context, cancels a pending challenge so navigation does not stay blocked.
+- Credentials and realms are not written to the log.
+
+### 16. Keep-alive and Shutdown
+
+```
+PING
+PONG
+QUIT
+SHUTDOWN reason
+```
+
+- Either side may send `PING`; the other MUST reply with `PONG`.
+- `PING` is optional and may be used by the client for keepalive or latency measurement.
+- After `SHUTDOWN` the server closes the WebSocket.
+- `QUIT` is a polite client request to end the session.
+
+### 17. Error Handling
+
+```
+ERROR [page_id] text
+```
+
+- `page_id` is optional (omit for session-level errors).
+- Text may contain spaces.
+
+### 18. Example Session
+
+```
+HELLO 1 1024 768
+FEATURES scroll multipage search
+FORMATS png jpeg
+PREFER format png
+PREFER colors 216
+PREFER quality 75
+PREFER updates off
+READY
+
+SESSION a1b2c3d4e5f6
+FEATURES scroll multipage search
+FORMATS png jpeg
+PAGE 0 about:blank
+
+VIEW 0 1024 768
+NAV 0 https://example.com
+
+STATUS 0 1 https://example.com
+TITLE 0 Example Domain
+SIZE 0 1024 2400 1
+FRAME 0 png 1024 768 58234
+<binary image>
+MAP 0 2
+AREA 0 0 150 80 120 30 a https://www.iana.org/domains/example
+AREA 0 1 10 10 40 20 button
+STATUS 0 0 https://example.com
+FOCUS 0 none
+```
+
+### 19. Security Considerations
+
+- `session_id` values MUST be unguessable.
+- Download and upload URLs SHOULD be unguessable and bound to the session.
+- Credentials sent via `AUTH` travel in the clear on the WebSocket; `wss://` SHOULD be used in production.
+- The server MUST abort associated HTTP streams when the WebSocket disconnects, including when the browser session is retained for resume.
+
+### 20. Extensibility
+
+New features and `PREFER` keys MAY be added. Receivers MUST ignore unknown commands, features, preference keys, and extra arguments.
+
+### 21. Acknowledgements
+
+This protocol draws inspiration from the Web Rendering Proxy (WRP) and its dedicated clients, while providing a clean, extensible, multi-page design suitable for both modern and constrained clients.
+
+---
+
+This document specifies the Page Render Protocol (PRP) version 1.

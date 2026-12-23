@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PRP</title>
+    <link rel="stylesheet" href="/assets/client.css">
+  </head>
+  <body>
+    <header>
+      <button id="back" type="button" disabled>Back</button>
+      <button id="forward" type="button" disabled>Forward</button>
+      <button id="reload" type="button" disabled>Reload</button>
+      <form id="nav">
+        <label for="url">URL</label>
+        <input id="url" type="text" spellcheck="false" autocomplete="off" disabled placeholder="/tests">
+        <button id="go" type="submit" disabled>Go</button>
+      </form>
+      <button id="tests" type="button" disabled>Tests</button>
+      <button id="settings-open" type="button">Settings</button>
+      <button id="refresh" type="button" disabled>Refresh</button>
+      <button id="probe" type="button" disabled>Test PNG</button>
+      <button id="reconnect" type="button">Reconnect</button>
+      <button id="network-open" type="button" aria-expanded="false" aria-controls="network">Network</button>
+    </header>
+    <form id="find">
+      <label for="query">Find</label>
+      <input id="query" type="text" spellcheck="false" autocomplete="off" disabled>
+      <button id="find-next" type="submit" disabled>Next</button>
+      <button id="find-prev" type="button" disabled>Prev</button>
+      <button id="find-clear" type="button" disabled>Clear</button>
+      <span id="find-count"></span>
+    </form>
+    <div id="pages">
+      <div id="tabs"></div>
+      <button id="new-page" type="button" disabled>New</button>
+    </div>
+    <div id="stage">
+      <div id="viewport">
+        <div id="screen-frame">
+          <canvas id="screen" width="1024" height="768"></canvas>
+          <div id="map-overlay" hidden></div>
+        </div>
+        <div id="scroll-y" hidden role="scrollbar" aria-orientation="vertical" aria-controls="screen" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-label="Vertical">
+          <div id="thumb-y"></div>
+        </div>
+      </div>
+      <div id="scroll-x" hidden role="scrollbar" aria-orientation="horizontal" aria-controls="screen" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-label="Horizontal">
+        <div id="thumb-x"></div>
+      </div>
+    </div>
+    <p id="meta">
+      <span id="session"></span>
+      <span id="status">offline</span>
+      <span id="title"></span>
+      <span id="focus">focus none</span>
+      <span id="map">map 0</span>
+      <span id="test"></span>
+      <span id="changed"></span>
+    </p>
+    <section id="network" hidden>
+      <div id="network-bar">
+        <h2>Network</h2>
+        <div id="network-filters">
+          <label><input id="network-in" type="checkbox" checked> In</label>
+          <label><input id="network-out" type="checkbox" checked> Out</label>
+          <label><input id="network-images" type="checkbox" checked> Images</label>
+        </div>
+        <button id="network-clear" type="button">Clear</button>
+      </div>
+      <ol id="network-log"></ol>
+    </section>
+    <ul id="downloads"></ul>
+    <ul id="uploads"></ul>
+    <dialog id="settings" aria-labelledby="settings-title">
+      <form id="settings-form" novalidate>
+        <h2 id="settings-title">Settings</h2>
+        <section>
+          <h3>Viewport</h3>
+          <label for="view-width">Width</label>
+          <input id="view-width" type="number" inputmode="numeric" min="1" max="1920" step="1" value="1024" disabled>
+          <label for="view-height">Height</label>
+          <input id="view-height" type="number" inputmode="numeric" min="1" max="1080" step="1" value="768" disabled>
+          <label for="view-scale">Zoom</label>
+          <input id="view-scale" type="number" inputmode="decimal" min="0" max="4" step="any" value="1" disabled>
+        </section>
+        <section>
+          <h3>Picture</h3>
+          <label for="format">Image format</label>
+          <select id="format" disabled>
+            <option value="png" selected>PNG</option>
+            <option value="jpeg">JPEG</option>
+          </select>
+          <label for="quality">JPEG quality</label>
+          <input id="quality" type="number" inputmode="numeric" min="1" max="100" step="1" value="90" disabled>
+          <label for="colors">Colors</label>
+          <select id="colors" disabled>
+            <option value="" selected>Full</option>
+            <option value="2">2</option>
+            <option value="16">16</option>
+            <option value="216">216</option>
+            <option value="256">256</option>
+          </select>
+          <label for="dither">Dither</label>
+          <select id="dither" disabled>
+            <option value="n" selected>Nearest</option>
+            <option value="d">Floyd-Steinberg</option>
+            <option value="p">Ordered</option>
+          </select>
+        </section>
+        <section>
+          <h3>Updates</h3>
+          <label for="updates">Snapshots per second</label>
+          <select id="updates" disabled>
+            <option value="off" selected>Off</option>
+            <option value="on">On (4 per second)</option>
+          </select>
+        </section>
+        <section>
+          <h3>Popups</h3>
+          <label for="newpage">New pages</label>
+          <select id="newpage" disabled>
+            <option value="allow" selected>Allow</option>
+            <option value="block">Block</option>
+            <option value="samepage">Same page</option>
+          </select>
+        </section>
+        <section>
+          <h3>Map</h3>
+          <label for="show-map">Show boxes</label>
+          <input id="show-map" type="checkbox" disabled>
+        </section>
+        <p id="settings-note">Picture, updates, and popups apply when the session reconnects. Viewport and map boxes apply immediately.</p>
+        <div class="actions">
+          <button id="settings-cancel" type="button">Cancel</button>
+          <button id="settings-apply" type="submit" disabled>Apply</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="auth" aria-labelledby="auth-title">
+      <form id="auth-form" novalidate>
+        <h2 id="auth-title">Sign in</h2>
+        <p id="auth-realm"></p>
+        <section>
+          <label for="auth-user">User</label>
+          <input id="auth-user" type="text" autocomplete="username" disabled>
+          <label for="auth-pass">Password</label>
+          <input id="auth-pass" type="password" autocomplete="current-password" disabled>
+        </section>
+        <div class="actions">
+          <button id="auth-cancel" type="button" disabled>Cancel</button>
+          <button id="auth-submit" type="submit" disabled>Sign in</button>
+        </div>
+      </form>
+    </dialog>
+    <input id="key-capture" type="text" autocomplete="off" aria-label="Remote keyboard">
+    <script type="module" src="/assets/client.js"></script>
+  </body>
+</html>

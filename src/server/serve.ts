@@ -1,0 +1,216 @@
+import { authResponse } from "./auth";
+import { BrowserPool } from "./browser";
+import { browserClientSource } from "./client-bundle.ts" with { type: "macro" };
+import { downloadResponse, DownloadRegistry } from "./downloads";
+import { cancelUpload, uploadResponse, UploadRegistry } from "./uploads";
+import { fileResponse } from "./files";
+import { Outbound } from "./outbound";
+import { DEFAULT_RESUME_TTL_MS, ResumeRegistry } from "./resume";
+import { assertPinnedRuntime } from "./runtime";
+import { PrpSession } from "./session";
+import clientCss from "../client/client.css" with { type: "text" };
+import clientHtml from "../client/index.html" with { type: "text" };
+import downloadPage from "./pages/download.html" with { type: "text" };
+import fixtureHtml from "./pages/fixture.html" with { type: "text" };
+import formsHtml from "./pages/forms.html" with { type: "text" };
+import testsHtml from "./pages/index.html" with { type: "text" };
+import popupChildHtml from "./pages/popup-child.html" with { type: "text" };
+import popupHtml from "./pages/popup.html" with { type: "text" };
+import searchHtml from "./pages/search.html" with { type: "text" };
+import updatesHtml from "./pages/updates.html" with { type: "text" };
+import uploadHtml from "./pages/upload.html" with { type: "text" };
+import uaHtml from "./pages/ua.html" with { type: "text" };
+
+export { slowDownloadState } from "./files";
+
+export type ServerOptions = {
+  port?: number;
+  hostname?: string;
+  handshakeTimeoutMs?: number;
+  resumeTtlMs?: number;
+  pool?: BrowserPool;
+};
+
+export type RunningServer = {
+  port: number;
+  hostname: string;
+  origin: string;
+  pool: BrowserPool;
+  stop: () => Promise<void>;
+};
+
+type SocketData = {
+  outbound?: Outbound;
+  session?: PrpSession;
+};
+
+// 0.0.0.0 and :: accept connections, but they are not page origins. The browser
+// reaches this process through the loopback address on the same port.
+function reachableHost(bindHost: string): string {
+  if (bindHost === "0.0.0.0" || bindHost === "::") return "127.0.0.1";
+  return bindHost;
+}
+
+const assets = {
+  html: clientHtml,
+  css: clientCss,
+  js: browserClientSource(),
+};
+
+const pages: Record<string, string> = {
+  "/tests": testsHtml,
+  "/tests/fixture": fixtureHtml,
+  "/tests/forms": formsHtml,
+  "/tests/search": searchHtml,
+  "/tests/updates": updatesHtml,
+  "/tests/upload": uploadHtml,
+  "/tests/download": downloadPage,
+  "/tests/popup": popupHtml,
+  "/tests/popup-child": popupChildHtml,
+  "/tests/ua": uaHtml,
+};
+
+function html(body: string, contentType: string): Response {
+  return new Response(body, {
+    headers: {
+      "content-type": contentType,
+      "cache-control": "no-store",
+    },
+  });
+}
+
+export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
+  assertPinnedRuntime();
+  const pool = options.pool ?? new BrowserPool();
+  const ownsPool = options.pool === undefined;
+  if (ownsPool) await pool.start();
+  const hostname = options.hostname ?? "127.0.0.1";
+  const originHost = reachableHost(hostname);
+  const handshakeTimeoutMs = options.handshakeTimeoutMs ?? 10_000;
+  const sessions = new Set<PrpSession>();
+  const downloads = new DownloadRegistry();
+  const uploads = new UploadRegistry();
+  const registry = new ResumeRegistry(options.resumeTtlMs ?? DEFAULT_RESUME_TTL_MS);
+
+  const server = Bun.serve<SocketData>({
+    hostname,
+    port: options.port ?? 0,
+    error(error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return new Response(null, { status: 499 });
+      }
+      console.error("prp request failed");
+      return new Response("internal error", { status: 500 });
+    },
+    async fetch(req, server) {
+      const url = new URL(req.url);
+      if (url.pathname === "/prp") {
+        if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+          return new Response("expected websocket", { status: 426 });
+        }
+        const originHeader = req.headers.get("origin");
+        const expected = `http://${url.host}`;
+        if (originHeader && originHeader !== expected) {
+          return new Response("forbidden", { status: 403 });
+        }
+        const data: SocketData = {};
+        const upgraded = server.upgrade(req, { data });
+        if (!upgraded) return new Response("upgrade failed", { status: 400 });
+        return undefined;
+      }
+      if (url.pathname === "/healthz") {
+        return Response.json({ ok: pool.ready });
+      }
+      const transferId = /^\/transfers\/download\/([^/]+)$/.exec(url.pathname)?.[1];
+      if (transferId !== undefined) {
+        if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
+        const grant = downloads.take(transferId);
+        if (!grant) return new Response("not found", { status: 404 });
+        // The body starts only after Chromium finishes the file, so this wait is idle.
+        server.timeout(req, 0);
+        console.info("prp download stream");
+        return downloadResponse(grant, req, (cancelRemote) => downloads.stop(grant, cancelRemote));
+      }
+      const uploadId = /^\/transfers\/upload\/([^/]+)$/.exec(url.pathname)?.[1];
+      if (uploadId !== undefined) {
+        if (req.method !== "POST" && req.method !== "DELETE") {
+          return new Response("method not allowed", { status: 405 });
+        }
+        const grant = uploads.take(uploadId);
+        if (!grant) return new Response("not found", { status: 404 });
+        server.timeout(req, 0);
+        console.info("prp upload stream");
+        if (req.method === "DELETE") return cancelUpload(grant);
+        return uploadResponse(grant, req);
+      }
+      if (url.pathname.startsWith("/files/slow/")) server.timeout(req, 0);
+      const file = fileResponse(url, req);
+      if (file) return file;
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return new Response("method not allowed", { status: 405 });
+      }
+      if (url.pathname === "/") return html(assets.html, "text/html; charset=utf-8");
+      if (url.pathname === "/assets/client.css") return html(assets.css, "text/css; charset=utf-8");
+      if (url.pathname === "/assets/client.js") return html(assets.js, "text/javascript; charset=utf-8");
+      const page = pages[url.pathname];
+      if (page) return html(page, "text/html; charset=utf-8");
+      if (url.pathname === "/tests/auth") return authResponse(req);
+      return new Response("not found", { status: 404 });
+    },
+    websocket: {
+      data: {} as SocketData,
+      idleTimeout: 120,
+      maxPayloadLength: 1024 * 1024,
+      open(ws) {
+        const origin = `http://${originHost}:${server.port}`;
+        const outbound = new Outbound(ws);
+        const session = new PrpSession(
+          outbound,
+          ws,
+          pool,
+          origin,
+          handshakeTimeoutMs,
+          downloads,
+          uploads,
+          registry,
+          () => {
+            sessions.delete(session);
+          },
+        );
+        ws.data.outbound = outbound;
+        ws.data.session = session;
+        sessions.add(session);
+        session.start();
+      },
+      message(ws, message) {
+        if (typeof message === "string") ws.data.session?.onMessage(message);
+        else ws.data.session?.onMessage(new Uint8Array(message));
+      },
+      drain(ws) {
+        ws.data.outbound?.onDrain();
+      },
+      close(ws) {
+        const session = ws.data.session;
+        ws.data.session = undefined;
+        session?.dispose();
+      },
+      error(error) {
+        console.error("prp socket error", error instanceof Error ? error.message : "error");
+      },
+    },
+  });
+
+  const origin = `http://${originHost}:${server.port}`;
+  return {
+    port: server.port,
+    hostname,
+    origin,
+    pool,
+    async stop() {
+      await Promise.all([...sessions].map((session) => session.shutdown("server stopping")));
+      await registry.closeAll();
+      server.stop(true);
+      if (ownsPool) await pool.stop();
+    },
+  };
+}

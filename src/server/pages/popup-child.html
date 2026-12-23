@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Popup Child</title>
+    <style>
+      html, body { margin: 0; background: #fff; }
+      button {
+        position: absolute;
+        left: 20px;
+        top: 20px;
+        width: 120px;
+        height: 28px;
+        margin: 0;
+        box-sizing: border-box;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="close" type="button">Close</button>
+    <script>
+      document.getElementById("close").addEventListener("click", () => window.close());
+    </script>
+  </body>
+</html>

@@ -1,0 +1,265 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { decode } from "jpeg-js";
+import { chromium } from "playwright";
+import type { InboundEvent } from "../src/protocol/messages";
+import { startServer, type RunningServer } from "../src/server/serve";
+import { decodePng, rgba } from "./png";
+import { PrpClient } from "./socket";
+
+let server: RunningServer;
+
+beforeAll(async () => {
+  server = await startServer({ port: 0, hostname: "127.0.0.1" });
+});
+
+afterAll(async () => {
+  await server.stop();
+});
+
+async function openedClient(): Promise<PrpClient> {
+  const client = new PrpClient(`${server.origin.replace("http", "ws")}/prp`);
+  await client.open();
+  return client;
+}
+
+async function handshake(client: PrpClient, offer: string[]): Promise<void> {
+  client.send("HELLO 1 320 240 1");
+  client.send("FEATURES scroll");
+  for (const line of offer) client.send(line);
+  client.send("READY");
+  await client.waitFor(() => messages(client.events).some((message) => message.kind === "page"));
+}
+
+function messages(events: InboundEvent[]) {
+  return events.flatMap((event) => (event.type === "message" ? [event.message] : []));
+}
+
+function newestFrame(events: InboundEvent[]): Extract<InboundEvent, { type: "frame" }> | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event?.type === "frame") return event;
+  }
+  return undefined;
+}
+
+function fixtureFrame(events: InboundEvent[]): Extract<InboundEvent, { type: "frame" }> | undefined {
+  let statusAt = -1;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (
+      event?.type === "message" &&
+      event.message.kind === "status" &&
+      event.message.loading === 0 &&
+      event.message.url.includes("/tests/fixture")
+    ) {
+      statusAt = index;
+      break;
+    }
+  }
+  if (statusAt < 0) return undefined;
+  for (let index = statusAt; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event?.type === "frame") return event;
+  }
+  return undefined;
+}
+
+function decodeJpeg(bytes: Uint8Array) {
+  const image = decode(bytes, { useTArray: true, formatAsRGBA: true });
+  return { width: image.width, height: image.height, data: image.data };
+}
+
+function expectRed(pixel: [number, number, number, number]): void {
+  expect(pixel[0]).toBeGreaterThan(220);
+  expect(pixel[1]).toBeLessThan(40);
+  expect(pixel[2]).toBeLessThan(40);
+  expect(pixel[3]).toBe(255);
+}
+
+async function openFixture(client: PrpClient): Promise<Extract<InboundEvent, { type: "frame" }>> {
+  client.send(`NAV 0 ${server.origin}/tests/fixture`);
+  await client.waitFor(() => fixtureFrame(client.events) !== undefined);
+  const frame = fixtureFrame(client.events);
+  if (!frame) throw new Error("missing fixture frame");
+  return frame;
+}
+
+test("negotiates jpeg and keeps the fixture red", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS png jpeg", "PREFER format jpeg", "PREFER quality 90"]);
+  expect(messages(client.events).find((message) => message.kind === "formats")).toEqual({
+    kind: "formats",
+    formats: ["png", "jpeg"],
+  });
+  const frame = await openFixture(client);
+  expect(frame.format).toBe("jpeg");
+  expect(frame.width).toBe(320);
+  expect(frame.height).toBe(240);
+  expect(frame.bytes[0]).toBe(0xff);
+  expect(frame.bytes[1]).toBe(0xd8);
+  const image = decodeJpeg(frame.bytes);
+  expect(image.width).toBe(320);
+  expect(image.height).toBe(240);
+  expectRed(rgba(image, 40, 40));
+
+  client.send("TEST jpeg");
+  await client.waitFor(() => client.events.some((event) => event.type === "test"));
+  const probe = [...client.events].reverse().find((event) => event.type === "test");
+  if (probe?.type !== "test") throw new Error("missing jpeg probe");
+  expect(probe.format).toBe("jpeg");
+  expect(probe.width).toBe(1);
+  expect(probe.height).toBe(1);
+  expect(probe.bytes[0]).toBe(0xff);
+
+  const before = client.events.length;
+  client.send("TEST gif");
+  await client.waitFor(() =>
+    messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unsupported format"),
+  );
+  client.close();
+}, 20_000);
+
+test("uses jpeg alone when png is not offered", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS jpeg"]);
+  expect(messages(client.events).find((message) => message.kind === "formats")).toEqual({
+    kind: "formats",
+    formats: ["jpeg"],
+  });
+  const frame = await openFixture(client);
+  expect(frame.format).toBe("jpeg");
+  expectRed(rgba(decodeJpeg(frame.bytes), 40, 40));
+  client.send("TEST png");
+  await client.waitFor(() =>
+    messages(client.events).some((message) => message.kind === "error" && message.text === "unsupported format"),
+  );
+  client.close();
+}, 20_000);
+
+test("quantizes the fixture to 216 colors and the orange paint swatch", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS png", "PREFER format png", "PREFER colors 216", "PREFER dither n"]);
+  const frame = await openFixture(client);
+  expect(frame.format).toBe("png");
+  const image = decodePng(frame.bytes);
+  expect(rgba(image, 40, 40)).toEqual([255, 0, 0, 255]);
+  expect(rgba(image, 280, 40)).toEqual([0, 255, 0, 255]);
+  expect(rgba(image, 40, 200)).toEqual([0, 0, 255, 255]);
+  expect(rgba(image, 280, 200)).toEqual([255, 255, 0, 255]);
+
+  const framesBeforeClick = client.events.filter((event) => event.type === "frame").length;
+  client.send("CLICK 0 160 102 1");
+  await client.waitFor(() => client.events.filter((event) => event.type === "frame").length > framesBeforeClick);
+  const painted = newestFrame(client.events);
+  if (!painted) throw new Error("missing painted frame");
+  expect(rgba(decodePng(painted.bytes), 280, 200)).toEqual([255, 153, 0, 255]);
+  expect(rgba(decodePng(painted.bytes), 40, 40)).toEqual([255, 0, 0, 255]);
+  client.close();
+}, 20_000);
+
+test("maps the fixture swatches to black and white", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS png", "PREFER colors 2", "PREFER dither n"]);
+  const frame = await openFixture(client);
+  const image = decodePng(frame.bytes);
+  expect(rgba(image, 40, 40)).toEqual([0, 0, 0, 255]);
+  expect(rgba(image, 280, 40)).toEqual([255, 255, 255, 255]);
+  expect(rgba(image, 40, 200)).toEqual([0, 0, 0, 255]);
+  expect(rgba(image, 280, 200)).toEqual([255, 255, 255, 255]);
+  client.close();
+}, 20_000);
+
+test("ignores an unknown format, palette, and quality", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS png jpeg", "PREFER format gif", "PREFER colors 9", "PREFER quality 0", "PREFER dither q"]);
+  expect(messages(client.events).find((message) => message.kind === "formats")).toEqual({
+    kind: "formats",
+    formats: ["png", "jpeg"],
+  });
+  const frame = await openFixture(client);
+  expect(frame.format).toBe("png");
+  const framesBeforeClick = client.events.filter((event) => event.type === "frame").length;
+  client.send("CLICK 0 160 102 1");
+  await client.waitFor(() => client.events.filter((event) => event.type === "frame").length > framesBeforeClick);
+  const painted = newestFrame(client.events);
+  if (!painted) throw new Error("missing painted frame");
+  expect(painted.format).toBe("png");
+  expect(rgba(decodePng(painted.bytes), 280, 200)).toEqual([255, 136, 0, 255]);
+  client.close();
+}, 20_000);
+
+test("switches the web client to jpeg and decodes it on the canvas", async () => {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 900, height: 800 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  try {
+    await page.goto(server.origin);
+    await page.waitForFunction(() => {
+      const go = document.querySelector("#go") as HTMLButtonElement | null;
+      const probe = document.querySelector("#probe");
+      return Boolean(go && !go.disabled && probe?.textContent === "Test PNG");
+    });
+    await page.click("#settings-open");
+    await page.selectOption("#format", "jpeg");
+    await page.click("#settings-apply");
+    await page.waitForFunction(() => {
+      const go = document.querySelector("#go") as HTMLButtonElement | null;
+      const probe = document.querySelector("#probe");
+      const format = document.querySelector("#format") as HTMLSelectElement | null;
+      return Boolean(go && !go.disabled && probe?.textContent === "Test JPEG" && format?.value === "jpeg");
+    });
+    await page.fill("#url", "/tests/fixture");
+    await page.click("#go");
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;
+      if (!canvas || canvas.width !== 1024 || canvas.height !== 768) return false;
+      const pixel = canvas.getContext("2d")?.getImageData(40, 40, 1, 1).data;
+      return Boolean(pixel && pixel[0] > 220 && pixel[1] < 40 && pixel[2] < 40 && pixel[3] === 255);
+    });
+    await page.click("#probe");
+    await page.waitForFunction(() => document.querySelector("#test")?.textContent?.startsWith("test jpeg ") === true);
+  } finally {
+    await browser.close();
+  }
+}, 20_000);
+
+test("reduces the fixture to black and white from the settings dialog", async () => {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 900, height: 800 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  try {
+    await page.goto(server.origin);
+    await page.waitForFunction(() => {
+      const apply = document.querySelector("#settings-apply") as HTMLButtonElement | null;
+      return Boolean(apply && !apply.disabled);
+    });
+    await page.click("#settings-open");
+    await page.selectOption("#colors", "2");
+    await page.selectOption("#dither", "n");
+    await page.click("#settings-apply");
+    await page.waitForFunction(() => {
+      const go = document.querySelector("#go") as HTMLButtonElement | null;
+      return Boolean(go && !go.disabled && document.querySelector("#status")?.textContent === "ready");
+    });
+    await page.fill("#url", "/tests/fixture");
+    await page.click("#go");
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;
+      const context = canvas?.getContext("2d");
+      const red = context?.getImageData(40, 40, 1, 1).data;
+      const green = context?.getImageData(280, 40, 1, 1).data;
+      return Boolean(
+        red &&
+          green &&
+          red[0] === 0 &&
+          red[1] === 0 &&
+          red[2] === 0 &&
+          green[0] === 255 &&
+          green[1] === 255 &&
+          green[2] === 255,
+      );
+    });
+  } finally {
+    await browser.close();
+  }
+}, 20_000);

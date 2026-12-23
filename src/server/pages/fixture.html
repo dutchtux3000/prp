@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Fixture</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #ffffff; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      body { width: 320px; height: 400px; position: relative; }
+      .swatch { position: absolute; width: 80px; height: 80px; }
+      #red { left: 0; top: 0; background: #ff0000; }
+      #green { left: 240px; top: 0; background: #00ff00; }
+      #blue { left: 0; top: 160px; background: #0000ff; }
+      #yellow { left: 240px; top: 160px; background: #ffff00; }
+      #marker { position: absolute; left: 20px; top: 260px; width: 24px; height: 24px; background: #ff00ff; }
+      #paint, #field { position: absolute; margin: 0; box-sizing: border-box; }
+      #paint { left: 90px; top: 88px; width: 140px; height: 28px; }
+      #field { left: 90px; top: 120px; width: 140px; height: 24px; }
+    </style>
+  </head>
+  <body>
+    <div id="red" class="swatch"></div>
+    <div id="green" class="swatch"></div>
+    <div id="blue" class="swatch"></div>
+    <div id="yellow" class="swatch"></div>
+    <div id="marker"></div>
+    <button id="paint" type="button">Paint</button>
+    <input id="field" type="text" autocomplete="off" aria-label="Fixture field">
+    <script>
+      document.getElementById("paint").addEventListener("click", () => {
+        document.getElementById("yellow").style.background = "#ff8800";
+      });
+      document.getElementById("field").addEventListener("input", () => {
+        const value = document.getElementById("field").value;
+        if (value === "ab") document.getElementById("green").style.background = "#000000";
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Forms</title>
+    <style>
+      html, body { margin: 0; background: #fff; color: #111; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      body { width: 360px; height: 520px; position: relative; }
+      .name {
+        position: absolute;
+        left: 8px;
+        width: 96px;
+        height: 24px;
+        line-height: 24px;
+        font: 14px sans-serif;
+      }
+      .box { position: absolute; margin: 0; padding: 0; box-sizing: border-box; font: 14px sans-serif; }
+      a.box {
+        display: flex;
+        align-items: center;
+        background: #e6e6e6;
+        color: #111;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <span class="name" style="top: 8px">Text</span>
+    <input id="text" class="box" style="left: 112px; top: 8px; width: 200px; height: 24px" type="text" value="text">
+    <span class="name" style="top: 40px">Password</span>
+    <input id="password" class="box" style="left: 112px; top: 40px; width: 200px; height: 24px" type="password" value="secret">
+    <span class="name" style="top: 72px">Email</span>
+    <input id="email" class="box" style="left: 112px; top: 72px; width: 200px; height: 24px" type="email" value="ada@example.com">
+    <span class="name" style="top: 104px">Number</span>
+    <input id="number" class="box" style="left: 112px; top: 104px; width: 200px; height: 24px" type="number" value="4">
+    <span class="name" style="top: 136px">Note</span>
+    <textarea id="note" class="box" style="left: 112px; top: 136px; width: 200px; height: 48px">note</textarea>
+    <span class="name" style="top: 192px">Choice</span>
+    <select id="choice" class="box" style="left: 112px; top: 192px; width: 200px; height: 24px">
+      <option>One</option>
+      <option>Two</option>
+    </select>
+    <span class="name" style="top: 224px">Check</span>
+    <input id="check" class="box" style="left: 112px; top: 224px; width: 16px; height: 16px" type="checkbox">
+    <span class="name" style="top: 252px">Radio</span>
+    <input id="radio" class="box" style="left: 112px; top: 252px; width: 16px; height: 16px" type="radio" name="group">
+    <span class="name" style="top: 280px">File</span>
+    <input id="file" class="box" style="left: 112px; top: 280px; width: 200px; height: 24px" type="file">
+    <span class="name" style="top: 312px">Range</span>
+    <input id="range" class="box" style="left: 112px; top: 312px; width: 200px; height: 24px" type="range" value="30">
+    <span class="name" style="top: 344px">Color</span>
+    <input id="color" class="box" style="left: 112px; top: 344px; width: 48px; height: 24px" type="color" value="#336699">
+    <span class="name" style="top: 376px">Date</span>
+    <input id="date" class="box" style="left: 112px; top: 376px; width: 200px; height: 24px" type="date">
+    <span class="name" style="top: 408px">Button</span>
+    <button id="button" class="box" style="left: 112px; top: 408px; width: 120px; height: 24px" type="button">Button</button>
+    <span class="name" style="top: 440px">Submit</span>
+    <input id="submit" class="box" style="left: 112px; top: 440px; width: 120px; height: 24px" type="submit" value="Submit">
+    <span class="name" style="top: 472px">Link</span>
+    <a id="link" class="box" style="left: 112px; top: 472px; width: 120px; height: 24px" href="/tests">Index</a>
+    <input id="hidden" type="hidden" value="secret">
+  </body>
+</html>

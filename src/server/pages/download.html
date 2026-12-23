@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Downloads</title>
+    <style>
+      html, body { margin: 0; background: #fff; }
+      a {
+        position: absolute;
+        display: block;
+        box-sizing: border-box;
+        width: 140px;
+        height: 32px;
+        line-height: 32px;
+        overflow: hidden;
+        background: #ddd;
+        color: #000;
+        text-align: center;
+        text-decoration: none;
+        font: 14px sans-serif;
+      }
+      #hello { left: 10px; top: 10px; }
+      #slow { left: 10px; top: 52px; }
+    </style>
+  </head>
+  <body>
+    <a id="hello" href="/files/hello.txt">Hello</a>
+    <a id="slow" href="/files/slow/none">Slow</a>
+    <script>
+      const token = new URLSearchParams(location.search).get("slow") ?? "";
+      if (/^[A-Za-z0-9_-]{1,64}$/.test(token)) {
+        const link = document.querySelector("#slow");
+        if (link) link.setAttribute("href", "/files/slow/" + token);
+      }
+    </script>
+  </body>
+</html>
