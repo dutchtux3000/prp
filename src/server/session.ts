@@ -599,9 +599,41 @@ export class PrpSession {
       const page = this.pages.get(message.pageId);
       if (!page || !this.inside(page, message.x, message.y)) return;
       const pageId = page.id;
+      const modifiers = message.modifiers;
       this.enqueue(async () => {
         if (!this.pages.has(pageId)) return;
-        await this.remote?.move(pageId, message.x, message.y);
+        await this.remote?.move(pageId, message.x, message.y, modifiers);
+      });
+      return;
+    }
+    if (message.kind === "down") {
+      const page = this.pages.get(message.pageId);
+      if (!page || !this.inside(page, message.x, message.y)) return;
+      const pageId = page.id;
+      const point = { x: message.x, y: message.y };
+      const button = message.button;
+      const count = message.count;
+      const modifiers = message.modifiers;
+      this.enqueue(async () => {
+        if (!this.remote || !this.pages.has(pageId)) return;
+        await this.remote.down(pageId, point.x, point.y, button, count, modifiers);
+      });
+      return;
+    }
+    if (message.kind === "up") {
+      const page = this.pages.get(message.pageId);
+      const point = page ? this.clampInside(page, message.x, message.y) : null;
+      if (!page || !point) return;
+      const pageId = page.id;
+      const button = message.button;
+      const count = message.count;
+      const modifiers = message.modifiers;
+      this.enqueue(async () => {
+        if (!this.remote || !this.pages.has(pageId)) return;
+        await this.remote.up(pageId, point.x, point.y, button, count, modifiers);
+        if (!this.pages.has(pageId)) return;
+        await this.remote.settle(pageId);
+        await this.emitSnapshot(pageId);
       });
       return;
     }
@@ -609,9 +641,13 @@ export class PrpSession {
       const page = this.pages.get(message.pageId);
       if (!page || !this.inside(page, message.x, message.y)) return;
       const pageId = page.id;
+      const point = { x: message.x, y: message.y };
+      const button = message.button;
+      const count = message.count;
+      const modifiers = message.modifiers;
       this.enqueue(async () => {
         if (!this.remote || !this.pages.has(pageId)) return;
-        await this.remote.click(pageId, message.x, message.y, message.button);
+        await this.remote.click(pageId, point.x, point.y, button, count, modifiers);
         if (!this.pages.has(pageId)) return;
         await this.remote.settle(pageId);
         await this.emitSnapshot(pageId);
@@ -638,7 +674,7 @@ export class PrpSession {
       this.enqueue(async () => {
         const page = this.pages.get(pageId);
         if (!this.remote || !page?.textFocus) return;
-        await this.remote.press(pageId, name);
+        await this.remote.press(pageId, name, message.modifiers);
         await this.emitSnapshot(pageId);
       });
     }
@@ -929,6 +965,14 @@ export class PrpSession {
 
   private inside(page: PageState, x: number, y: number): boolean {
     return x >= 0 && y >= 0 && x < page.width && y < page.height;
+  }
+
+  private clampInside(page: PageState, x: number, y: number): { x: number; y: number } | null {
+    if (page.width < 1 || page.height < 1) return null;
+    return {
+      x: Math.min(Math.max(x, 0), page.width - 1),
+      y: Math.min(Math.max(y, 0), page.height - 1),
+    };
   }
 
   private enqueue(task: () => Promise<void>): void {

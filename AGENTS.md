@@ -2,7 +2,7 @@
 
 Follow `docs/PROTOCOL.md` for the wire. `docs/SERVER.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/TEST_PLAN.md`, and `docs/DISTRIBUTION.md` describe the server, the plan, the tests, and packaging. Do not edit `README.md` or those planning docs unless the user asks. Change `docs/PROTOCOL.md` only when the user asks for a protocol change, and implement that change in the same piece of work.
 
-Do not claim full v1 conformance. Do not start packaging, image publishing, native builds, or a Docker or `dist/prp` rebuild unless the user asks. Pointer work that is still missing (drag, double-click, modifiers, `KEY space`, and listing `MAP` areas) stays parked until the user asks.
+Do not claim full v1 conformance. Do not start packaging, image publishing, native builds, or a Docker or `dist/prp` rebuild unless the user asks. Listing `MAP` areas in the status line stays parked until the user asks.
 
 ## Runtime
 
@@ -18,7 +18,7 @@ Allow any `http` or `https` URL. Resolve a relative path against the PRP origin.
 
 Report a normal Chrome user agent for the pinned build, not `HeadlessChrome`. In the client hints, rename the `HeadlessChrome` brand to `Google Chrome` and keep the grease token this headless shell already sends. `navigator.webdriver` stays false. Do not add more fingerprint hiding. Sites can still show a robot check.
 
-A click on a same-page link returns before the document route runs. Wait, without a CDP command, until that route starts or the URL changes, then wait for the route. Clicks that do not navigate wait about 50ms. Downloads still return on "Download is starting".
+A click or button-up on a same-page link returns before the document route runs. Wait, without a CDP command, until that route starts or the URL changes, then wait for the route. Modifier keys stay down through that wait. Presses that do not navigate wait about 50ms. Downloads still return on "Download is starting". `DOWN` and `MOUSE` do not take that wait.
 
 `PREFER` applies once, at the end of the handshake. Picture, update, and popup changes need a new connection. Resume keeps the browser and applies the new connection's preferences.
 
@@ -60,7 +60,7 @@ The browser JavaScript is not read from disk at request time. `src/server/client
 
 Most commands run on one queue so navigations cannot overlap. `AUTH` is handled immediately. The document route is waiting for it, and queueing it behind that navigation would deadlock. `LIST` is accepted. The web client does not send `LIST` and does not start `PING`; it answers a server `PING` with `PONG`.
 
-`src/server/browser.ts` is one Chromium for the process (`BrowserPool`) and one context per session (`RemoteSession`). A context is the cookie and storage boundary. Page ids start at 0, are not reused, and stop at 8. `NEWPAGE` and `CLOSE` need `multipage`. The last page cannot be closed. Popup policy is `allow` (default), `block`, or `samepage`, and `newpage` must be negotiated for that preference. Keys the server accepts are enter, backspace, tab, escape, arrows, pageup, pagedown, home, end, delete, and space. The web client sends keys only while a remote text field is focused, and it does not map Space.
+`src/server/browser.ts` is one Chromium for the process (`BrowserPool`) and one context per session (`RemoteSession`). A context is the cookie and storage boundary. Page ids start at 0, are not reused, and stop at 8. `NEWPAGE` and `CLOSE` need `multipage`. The last page cannot be closed. Popup policy is `allow` (default), `block`, or `samepage`, and `newpage` must be negotiated for that preference. Keys the server accepts are enter, backspace, tab, escape, arrows, pageup, pagedown, home, end, delete, space, shift, ctrl, alt, meta, letters `a` through `z`, and digits `0` through `9`. The web client sends keys only while a remote text field is focused. Space is `KEY space`. A letter or digit with Ctrl, Alt, or Meta is a `KEY` line. Other text stays `TYPE`. Pointer gestures are `DOWN`, throttled `MOUSE`, and `UP`. The web client does not also send `CLICK` for that gesture. `CLICK` remains a whole press. Click count is 1, 2, or 3. Modifiers are `shift`, `ctrl`, `alt`, and `meta`, in that order, and are repeated on every line of a gesture. The server holds them only for that command. `UP` outside the viewport still releases the button.
 
 `src/server/outbound.ts` writes the socket. A `FRAME` or `TEST` header and its binary body are queued as a pair so nothing lands between them. `send` returning -1 is backpressure, and 0 means the payload was dropped. WebSocket idle time is 120 seconds and the max payload is 1MB. Ordinary HTTP keeps Bun's 10 second idle timeout. `server.timeout(req, 0)` is used for `/files/slow/…` and granted transfers.
 
@@ -80,4 +80,4 @@ Resume is `src/server/resume.ts`. The session id is the bearer. A clean `QUIT` o
 
 `clients/` is reserved for native clients and is not part of this server. `scripts/compile.ts` writes `dist/prp` and copies `playwright-core` beside it. Chromium is not inside the binary. `Dockerfile` and `docker-compose.yml` build a linux/amd64 image tagged `prp:local`, published on `127.0.0.1:4173`, with the sandbox seccomp profile and a 1g `/dev/shm`. That image and `dist/prp` are older than the current source. Do not treat them as up to date.
 
-Last full `bun test` on this tree was 95 pass and 0 fail. Re-run it after a change that touches the wire, the browser, or the client. Do not record a new count here until you have run the suite.
+Last full `bun test` on this tree was 100 pass and 0 fail. Re-run it after a change that touches the wire, the browser, or the client. Do not record a new count here until you have run the suite.

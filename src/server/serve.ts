@@ -13,6 +13,7 @@ import clientHtml from "../client/index.html" with { type: "text" };
 import downloadPage from "./pages/download.html" with { type: "text" };
 import fixtureHtml from "./pages/fixture.html" with { type: "text" };
 import formsHtml from "./pages/forms.html" with { type: "text" };
+import pointerHtml from "./pages/pointer.html" with { type: "text" };
 import testsHtml from "./pages/index.html" with { type: "text" };
 import popupChildHtml from "./pages/popup-child.html" with { type: "text" };
 import popupHtml from "./pages/popup.html" with { type: "text" };
@@ -61,6 +62,7 @@ const pages: Record<string, string> = {
   "/tests": testsHtml,
   "/tests/fixture": fixtureHtml,
   "/tests/forms": formsHtml,
+  "/tests/pointer": pointerHtml,
   "/tests/search": searchHtml,
   "/tests/updates": updatesHtml,
   "/tests/upload": uploadHtml,

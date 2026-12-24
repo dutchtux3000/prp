@@ -2,7 +2,7 @@
 title: Page Render Protocol (PRP)
 version: 1
 status: Draft
-date: 2026-12-17
+date: 2026-12-24
 ---
 
 # Page Render Protocol (PRP)
@@ -237,16 +237,37 @@ SIZE page_id content_width content_height scrollable
 **Client → Server**
 
 ```
-MOUSE page_id x y
-CLICK page_id x y [button]
+MOUSE page_id x y [modifier ...]
+DOWN page_id x y button [count] [modifier ...]
+UP page_id x y button [count] [modifier ...]
+CLICK page_id x y [button [count]] [modifier ...]
 TYPE page_id text with spaces allowed
-KEY page_id name
+KEY page_id name [modifier ...]
 ```
 
-- `MOUSE` enables hover. Clients SHOULD throttle (e.g. ≤ 20 messages/second).
+A `modifier` is `shift`, `ctrl`, `alt`, or `meta`. Zero or more may follow the other arguments. They MUST appear in that order and MUST NOT repeat. Any other trailing token makes the line invalid.
+
+- `x` and `y` are viewport pixels.
+- `button` is `1` (left), `2` (middle), or `3` (right). On `CLICK` it defaults to `1`. On `DOWN` and `UP` it is required.
+- `count` is `1`, `2`, or `3`. Omitted means `1`. It is the click count of that button event (`UIEvent.detail`).
+- On `CLICK`, `count` is accepted only after an explicit `button`. `CLICK 0 10 20 2` is a middle click of count 1. `CLICK 0 10 20 1 2` is a left double-click. `CLICK 0 10 20 shift` is a left click of count 1 with Shift.
+- `DOWN` and `UP` each carry the count of that one press. A double-click is a press of count 1 followed by a press of count 2, and the count on `UP` matches the `DOWN` it releases. A second press with count 2 produces a double-click.
+- `CLICK` is one complete press for a client that does not drag. A count of 2 or 3 includes the leading presses, so `CLICK` with count 2 is a double-click and count 3 is a triple-click. A client MUST NOT also send `DOWN` and `UP` for that same gesture.
+- `MOUSE` moves the pointer and does not change which buttons are down. Clients SHOULD throttle it (for example to 20 messages per second or fewer). A drag repeats `MOUSE` between `DOWN` and `UP`.
+- The server holds the named modifier keys only while it performs that command, then releases them. A gesture that needs a modifier repeats it on every line of the gesture. `TYPE` takes no modifiers.
+- A point outside the viewport is ignored for `MOUSE`, `DOWN`, and `CLICK`. `UP` still releases the button, at the nearest point inside the viewport, so a button cannot stay down.
+- The server sends a snapshot after `UP` and `CLICK`. `MOUSE` and `DOWN` do not send a frame by themselves.
 - `TYPE`: everything after `page_id` is the text (spaces allowed).
-- `KEY` names include `enter`, `backspace`, `tab`, `escape`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`, etc.
-- `button` defaults to `1` (left).
+- `KEY` names are `enter`, `backspace`, `tab`, `escape`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`, `home`, `end`, `delete`, `space`, `shift`, `ctrl`, `alt`, `meta`, one letter `a` through `z`, or one digit `0` through `9`. A name outside that set is `ERROR unknown key`.
+- When the `KEY` name is itself `shift`, `ctrl`, `alt`, or `meta`, that same modifier MUST NOT be repeated after the name. `KEY 0 shift shift` is invalid. `KEY 0 a ctrl` is Control+A.
+
+```
+DOWN 0 12 40 1 1 shift
+MOUSE 0 80 40 shift
+UP 0 80 40 1 1 shift
+CLICK 0 12 40 1 2
+KEY 0 a ctrl
+```
 
 **Server → Client**
 

@@ -81,8 +81,28 @@ const KEYS: Record<string, string> = {
   space: "Space",
 };
 
+const MODIFIER_KEYS: Record<string, string> = {
+  shift: "Shift",
+  ctrl: "Control",
+  alt: "Alt",
+  meta: "Meta",
+};
+
+function playwrightKey(name: string): string | null {
+  if (Object.prototype.hasOwnProperty.call(KEYS, name)) return KEYS[name] ?? null;
+  if (Object.prototype.hasOwnProperty.call(MODIFIER_KEYS, name)) return MODIFIER_KEYS[name] ?? null;
+  if (/^[a-z0-9]$/.test(name)) return name;
+  return null;
+}
+
 export function isKnownKey(name: string): boolean {
-  return Object.prototype.hasOwnProperty.call(KEYS, name);
+  return playwrightKey(name) !== null;
+}
+
+function buttonName(button: number): "left" | "middle" | "right" {
+  if (button === 3) return "right";
+  if (button === 2) return "middle";
+  return "left";
 }
 
 async function watchPageChanges(context: BrowserContext, report: (page: Page) => void): Promise<void> {
@@ -535,13 +555,106 @@ export class RemoteSession {
     });
   }
 
-  async move(id: number, x: number, y: number): Promise<void> {
-    await this.page(id).mouse.move(x, y);
+  async move(id: number, x: number, y: number, modifiers: readonly string[]): Promise<void> {
+    const page = this.page(id);
+    await this.withModifiers(page, modifiers, async () => {
+      await page.mouse.move(x, y, { steps: 1 });
+    });
   }
 
-  async click(id: number, x: number, y: number, button: number): Promise<void> {
+  async down(
+    id: number,
+    x: number,
+    y: number,
+    button: number,
+    count: number,
+    modifiers: readonly string[],
+  ): Promise<void> {
     const page = this.page(id);
-    const name = button === 3 ? "right" : button === 2 ? "middle" : "left";
+    await this.withModifiers(page, modifiers, async () => {
+      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.down({ button: buttonName(button), clickCount: count });
+    });
+  }
+
+  async up(
+    id: number,
+    x: number,
+    y: number,
+    button: number,
+    count: number,
+    modifiers: readonly string[],
+  ): Promise<void> {
+    const page = this.page(id);
+    await this.pointerAction(page, modifiers, async () => {
+      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.up({ button: buttonName(button), clickCount: count });
+    });
+  }
+
+  async click(
+    id: number,
+    x: number,
+    y: number,
+    button: number,
+    count: number,
+    modifiers: readonly string[],
+  ): Promise<void> {
+    const page = this.page(id);
+    await this.pointerAction(page, modifiers, async () => {
+      await page.mouse.click(x, y, { button: buttonName(button), clickCount: count });
+    });
+  }
+
+  async settle(id: number): Promise<void> {
+    const page = this.slots.get(id)?.page;
+    if (!page || page.isClosed()) return;
+    await page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {});
+  }
+
+  async type(id: number, text: string): Promise<void> {
+    await this.page(id).keyboard.insertText(text);
+  }
+
+  async press(id: number, name: string, modifiers: readonly string[]): Promise<void> {
+    const key = playwrightKey(name);
+    if (!key) throw new Error("unknown key");
+    const page = this.page(id);
+    await this.withModifiers(page, modifiers, async () => {
+      await page.keyboard.press(key);
+    });
+  }
+
+  private async holdModifiers(page: Page, modifiers: readonly string[]): Promise<void> {
+    for (const name of modifiers) {
+      const key = MODIFIER_KEYS[name];
+      if (key) await page.keyboard.down(key);
+    }
+  }
+
+  private async releaseModifiers(page: Page, modifiers: readonly string[]): Promise<void> {
+    if (page.isClosed()) return;
+    for (const name of [...modifiers].reverse()) {
+      const key = MODIFIER_KEYS[name];
+      if (!key) continue;
+      await page.keyboard.up(key).catch(() => {});
+    }
+  }
+
+  private async withModifiers(page: Page, modifiers: readonly string[], action: () => Promise<void>): Promise<void> {
+    await this.holdModifiers(page, modifiers);
+    try {
+      await action();
+    } finally {
+      await this.releaseModifiers(page, modifiers);
+    }
+  }
+
+  // The document route is delivered only while no CDP command is in flight.
+  // Idle here until that handler starts, then let it finish before settle
+  // takes another screenshot. A page command in between leaves the link unfollowed.
+  // Modifier keys stay down through that wait and are released after it.
+  private async pointerAction(page: Page, modifiers: readonly string[], action: () => Promise<void>): Promise<void> {
     const before = page.url();
     let requested = false;
     const onRequest = () => {
@@ -549,10 +662,8 @@ export class RemoteSession {
     };
     page.on("request", onRequest);
     try {
-      await page.mouse.click(x, y, { button: name });
-      // The document route is delivered only while no CDP command is in flight.
-      // Idle here until that handler starts, then let it finish before settle
-      // takes another screenshot. A page command in between leaves the link unfollowed.
+      await this.holdModifiers(page, modifiers);
+      await action();
       const deadline = Date.now() + 1_000;
       const idleLimit = Date.now() + 50;
       while (Date.now() < deadline) {
@@ -568,23 +679,8 @@ export class RemoteSession {
       throw error;
     } finally {
       page.off("request", onRequest);
+      await this.releaseModifiers(page, modifiers);
     }
-  }
-
-  async settle(id: number): Promise<void> {
-    const page = this.slots.get(id)?.page;
-    if (!page || page.isClosed()) return;
-    await page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {});
-  }
-
-  async type(id: number, text: string): Promise<void> {
-    await this.page(id).keyboard.insertText(text);
-  }
-
-  async press(id: number, name: string): Promise<void> {
-    const key = KEYS[name];
-    if (!key) throw new Error("unknown key");
-    await this.page(id).keyboard.press(key);
   }
 
   async capture(id: number): Promise<Capture> {

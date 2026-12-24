@@ -1,3 +1,5 @@
+export type Modifier = "shift" | "ctrl" | "alt" | "meta";
+
 export type ClientMessage =
   | { kind: "ignore" }
   | { kind: "invalid"; command: string; reason: string }
@@ -23,10 +25,36 @@ export type ClientMessage =
   | { kind: "reload"; pageId: number }
   | { kind: "view"; pageId: number; width: number; height: number; scale?: number }
   | { kind: "scroll"; pageId: number; x: number; y: number }
-  | { kind: "mouse"; pageId: number; x: number; y: number }
-  | { kind: "click"; pageId: number; x: number; y: number; button: number }
+  | { kind: "mouse"; pageId: number; x: number; y: number; modifiers: Modifier[] }
+  | {
+      kind: "down";
+      pageId: number;
+      x: number;
+      y: number;
+      button: number;
+      count: number;
+      modifiers: Modifier[];
+    }
+  | {
+      kind: "up";
+      pageId: number;
+      x: number;
+      y: number;
+      button: number;
+      count: number;
+      modifiers: Modifier[];
+    }
+  | {
+      kind: "click";
+      pageId: number;
+      x: number;
+      y: number;
+      button: number;
+      count: number;
+      modifiers: Modifier[];
+    }
   | { kind: "type"; pageId: number; text: string }
-  | { kind: "key"; pageId: number; name: string }
+  | { kind: "key"; pageId: number; name: string; modifiers: Modifier[] }
   | { kind: "search"; pageId: number; query: string }
   | { kind: "next"; pageId: number }
   | { kind: "prev"; pageId: number }

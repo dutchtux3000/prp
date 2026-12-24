@@ -1,5 +1,5 @@
 import { isToken, parseDecimal, parseIntToken, parseUint, splitTokens } from "./line";
-import type { ClientMessage, ServerMessage } from "./messages";
+import type { ClientMessage, Modifier, ServerMessage } from "./messages";
 
 function invalid(command: string, reason: string): ClientMessage {
   return { kind: "invalid", command, reason };
@@ -62,7 +62,11 @@ export function parseClientLine(line: string): ClientMessage {
     case "SCROLL":
       return parsePoint("scroll", rest);
     case "MOUSE":
-      return parsePoint("mouse", rest);
+      return parseMouse(rest);
+    case "DOWN":
+      return parseButton("DOWN", "down", rest);
+    case "UP":
+      return parseButton("UP", "up", rest);
     case "CLICK":
       return parseClick(rest);
     case "TYPE":
@@ -193,14 +197,77 @@ function parseView(rest: string): ClientMessage {
   return { kind: "view", pageId, width, height };
 }
 
-function parsePoint(kind: "scroll" | "mouse", rest: string): ClientMessage {
+const MODIFIERS = ["shift", "ctrl", "alt", "meta"] as const;
+
+function parseModifiers(tokens: string[]): Modifier[] | null {
+  let previous = -1;
+  const modifiers: Modifier[] = [];
+  for (const token of tokens) {
+    const index = MODIFIERS.indexOf(token as Modifier);
+    if (index <= previous) return null;
+    previous = index;
+    const name = MODIFIERS[index];
+    if (!name) return null;
+    modifiers.push(name);
+  }
+  return modifiers;
+}
+
+function buttonToken(token: string): number | null {
+  const button = parseUint(token);
+  if (button !== 1 && button !== 2 && button !== 3) return null;
+  return button;
+}
+
+function countToken(token: string): number | null {
+  const count = parseUint(token);
+  if (count !== 1 && count !== 2 && count !== 3) return null;
+  return count;
+}
+
+function parsePoint(kind: "scroll", rest: string): ClientMessage {
   const tokens = splitTokens(rest);
   const pageId = pageIdOf(tokens?.[0] ?? "");
   const x = parseIntToken(tokens?.[1] ?? "");
   const y = parseIntToken(tokens?.[2] ?? "");
-  const command = kind === "scroll" ? "SCROLL" : "MOUSE";
-  if (tokens === null || pageId === null || x === null || y === null) return invalid(command, `invalid ${command}`);
+  if (tokens === null || pageId === null || x === null || y === null) return invalid("SCROLL", "invalid SCROLL");
   return { kind, pageId, x, y };
+}
+
+function parseMouse(rest: string): ClientMessage {
+  const tokens = splitTokens(rest);
+  const pageId = pageIdOf(tokens?.[0] ?? "");
+  const x = parseIntToken(tokens?.[1] ?? "");
+  const y = parseIntToken(tokens?.[2] ?? "");
+  if (tokens === null || tokens.length < 3 || pageId === null || x === null || y === null) {
+    return invalid("MOUSE", "invalid MOUSE");
+  }
+  const modifiers = parseModifiers(tokens.slice(3));
+  if (modifiers === null) return invalid("MOUSE", "invalid MOUSE");
+  return { kind: "mouse", pageId, x, y, modifiers };
+}
+
+function parseButton(command: "DOWN" | "UP", kind: "down" | "up", rest: string): ClientMessage {
+  const tokens = splitTokens(rest);
+  const pageId = pageIdOf(tokens?.[0] ?? "");
+  const x = parseIntToken(tokens?.[1] ?? "");
+  const y = parseIntToken(tokens?.[2] ?? "");
+  const button = buttonToken(tokens?.[3] ?? "");
+  if (tokens === null || tokens.length < 4 || pageId === null || x === null || y === null || button === null) {
+    return invalid(command, `invalid ${command}`);
+  }
+  let index = 4;
+  let count = 1;
+  if (tokens.length > 4) {
+    const parsed = countToken(tokens[4] ?? "");
+    if (parsed !== null) {
+      count = parsed;
+      index = 5;
+    }
+  }
+  const modifiers = parseModifiers(tokens.slice(index));
+  if (modifiers === null) return invalid(command, `invalid ${command}`);
+  return { kind, pageId, x, y, button, count, modifiers };
 }
 
 function parseClick(rest: string): ClientMessage {
@@ -208,14 +275,29 @@ function parseClick(rest: string): ClientMessage {
   const pageId = pageIdOf(tokens?.[0] ?? "");
   const x = parseIntToken(tokens?.[1] ?? "");
   const y = parseIntToken(tokens?.[2] ?? "");
-  if (tokens === null || pageId === null || x === null || y === null) return invalid("CLICK", "invalid CLICK");
-  let button = 1;
-  if (tokens.length >= 4) {
-    const parsed = parseUint(tokens[3] ?? "");
-    if (parsed !== 1 && parsed !== 2 && parsed !== 3) return invalid("CLICK", "invalid CLICK");
-    button = parsed;
+  if (tokens === null || tokens.length < 3 || pageId === null || x === null || y === null) {
+    return invalid("CLICK", "invalid CLICK");
   }
-  return { kind: "click", pageId, x, y, button };
+  let index = 3;
+  let button = 1;
+  let count = 1;
+  if (tokens.length > 3) {
+    const parsedButton = buttonToken(tokens[3] ?? "");
+    if (parsedButton !== null) {
+      button = parsedButton;
+      index = 4;
+      if (tokens.length > 4) {
+        const parsedCount = countToken(tokens[4] ?? "");
+        if (parsedCount !== null) {
+          count = parsedCount;
+          index = 5;
+        }
+      }
+    }
+  }
+  const modifiers = parseModifiers(tokens.slice(index));
+  if (modifiers === null) return invalid("CLICK", "invalid CLICK");
+  return { kind: "click", pageId, x, y, button, count, modifiers };
 }
 
 function parseType(rest: string): ClientMessage {
@@ -231,8 +313,12 @@ function parseKey(rest: string): ClientMessage {
   const tokens = splitTokens(rest);
   const pageId = pageIdOf(tokens?.[0] ?? "");
   const name = tokens?.[1] ?? "";
-  if (tokens === null || pageId === null || !/^[a-z0-9]+$/.test(name)) return invalid("KEY", "invalid KEY");
-  return { kind: "key", pageId, name };
+  if (tokens === null || tokens.length < 2 || pageId === null || !/^[a-z0-9]+$/.test(name)) {
+    return invalid("KEY", "invalid KEY");
+  }
+  const modifiers = parseModifiers(tokens.slice(2));
+  if (modifiers === null || modifiers.some((modifier) => modifier === name)) return invalid("KEY", "invalid KEY");
+  return { kind: "key", pageId, name, modifiers };
 }
 
 function parseClientTest(rest: string): ClientMessage {

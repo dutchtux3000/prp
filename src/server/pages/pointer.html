@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>pointer</title>
+    <style>
+      html, body { margin: 0; background: #fff; color: #111; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      #pad {
+        position: absolute;
+        left: 40px;
+        top: 40px;
+        width: 120px;
+        height: 80px;
+        background: #d7e6ff;
+      }
+      #field {
+        position: absolute;
+        left: 40px;
+        top: 140px;
+        width: 180px;
+        height: 24px;
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="pad"></div>
+    <input id="field" type="text" value="">
+    <script>
+      const pad = document.querySelector("#pad");
+      const field = document.querySelector("#field");
+      const seen = [];
+
+      function flags(event) {
+        const names = [];
+        if (event.shiftKey) names.push("shift");
+        if (event.ctrlKey) names.push("ctrl");
+        if (event.altKey) names.push("alt");
+        if (event.metaKey) names.push("meta");
+        return names.length ? names.join("+") : "none";
+      }
+
+      function note(event) {
+        seen.push(event.type + ":" + event.button + ":" + event.detail + ":" + flags(event));
+        document.title = seen.join(" ");
+      }
+
+      for (const type of ["mousedown", "mousemove", "mouseup", "click", "dblclick", "auxclick", "contextmenu"]) {
+        pad.addEventListener(type, (event) => {
+          if (type === "mousemove" && event.buttons === 0) return;
+          note(event);
+          if (type === "contextmenu") event.preventDefault();
+        });
+      }
+
+      field.addEventListener("keydown", (event) => {
+        const label = event.key === " " ? "Space" : event.key;
+        document.title = "key:" + label + ":" + flags(event);
+      });
+    </script>
+  </body>
+</html>

@@ -109,6 +109,7 @@ test("serves the shell, fixture, and health", async () => {
   expect(testsHtml).toContain('href="/tests/fixture"');
   expect(testsHtml).toContain('href="/tests/auth"');
   expect(testsHtml).toContain('href="/tests/forms"');
+  expect(testsHtml).toContain('href="/tests/pointer"');
 });
 
 test("rejects an unsupported version and a format offer with nothing in common", async () => {

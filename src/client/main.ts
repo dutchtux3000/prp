@@ -165,6 +165,7 @@ let canBack = false;
 let canForward = false;
 let sawShutdown = false;
 let lastMove = 0;
+const buttonCounts = new Map<number, number>();
 let activeId = 0;
 let multipage = false;
 let searchEnabled = false;
@@ -605,18 +606,47 @@ function namedKey(key: string): string | null {
       return "end";
     case "Delete":
       return "delete";
+    case " ":
+      return "space";
     default:
       return null;
   }
 }
 
-function mapPoint(event: MouseEvent): { x: number; y: number } | null {
+function modifierSuffix(event: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }): string {
+  const names: string[] = [];
+  if (event.shiftKey) names.push("shift");
+  if (event.ctrlKey) names.push("ctrl");
+  if (event.altKey) names.push("alt");
+  if (event.metaKey) names.push("meta");
+  return names.length === 0 ? "" : ` ${names.join(" ")}`;
+}
+
+function protocolButton(button: number): number | null {
+  if (button === 0) return 1;
+  if (button === 1) return 2;
+  if (button === 2) return 3;
+  return null;
+}
+
+function clickCount(detail: number): number {
+  if (detail < 1) return 1;
+  if (detail > 3) return 3;
+  return detail;
+}
+
+function mapPoint(event: MouseEvent, clampOutside = false): { x: number; y: number } | null {
   const page = currentPage();
   const rect = screen.getBoundingClientRect();
-  if (!page || rect.width <= 0 || rect.height <= 0) return null;
-  const x = Math.round(((event.clientX - rect.left) / rect.width) * page.viewWidth);
-  const y = Math.round(((event.clientY - rect.top) / rect.height) * page.viewHeight);
-  if (x < 0 || y < 0 || x >= page.viewWidth || y >= page.viewHeight) return null;
+  if (!page || rect.width <= 0 || rect.height <= 0 || page.viewWidth < 1 || page.viewHeight < 1) return null;
+  let x = Math.round(((event.clientX - rect.left) / rect.width) * page.viewWidth);
+  let y = Math.round(((event.clientY - rect.top) / rect.height) * page.viewHeight);
+  const outside = x < 0 || y < 0 || x >= page.viewWidth || y >= page.viewHeight;
+  if (outside && !clampOutside) return null;
+  if (outside) {
+    x = clamp(x, 0, page.viewWidth - 1);
+    y = clamp(y, 0, page.viewHeight - 1);
+  }
   return { x, y };
 }
 
@@ -1397,10 +1427,16 @@ keyCapture.addEventListener("compositionend", (event) => {
 });
 keyCapture.addEventListener("keydown", (event) => {
   if (!textFocus) return;
-  const name = namedKey(event.key);
-  if (!name) return;
-  event.preventDefault();
-  sendLine(`KEY ${activeId} ${name}`);
+  const named = namedKey(event.key);
+  if (named) {
+    event.preventDefault();
+    sendLine(`KEY ${activeId} ${named}${modifierSuffix(event)}`);
+    return;
+  }
+  if ((event.ctrlKey || event.altKey || event.metaKey) && /^[a-z0-9]$/i.test(event.key)) {
+    event.preventDefault();
+    sendLine(`KEY ${activeId} ${event.key.toLowerCase()}${modifierSuffix(event)}`);
+  }
 });
 keyCapture.addEventListener("beforeinput", (event) => {
   if (!textFocus || composing) return;
@@ -1496,27 +1532,57 @@ for (const box of [networkIn, networkOut, networkImages]) {
 screen.addEventListener("contextmenu", (event) => {
   event.preventDefault();
 });
+screen.addEventListener("pointerdown", (event) => {
+  if (!ready || protocolButton(event.button) === null) return;
+  try {
+    screen.setPointerCapture(event.pointerId);
+  } catch {
+    // The pointer can end before capture is set.
+  }
+});
 screen.addEventListener("pointermove", (event) => {
-  const point = mapPoint(event);
+  const hovering = mapPoint(event);
   const page = currentPage();
-  screen.style.cursor = cursorFor(point && page ? areaAt(page, point.x, point.y) : null);
-  if (!ready || !point) return;
+  screen.style.cursor = cursorFor(hovering && page ? areaAt(page, hovering.x, hovering.y) : null);
+  if (!ready) return;
+  const point = buttonCounts.size > 0 ? mapPoint(event, true) : hovering;
+  if (!point) return;
   const now = performance.now();
   if (now - lastMove < 50) return;
   lastMove = now;
-  sendLine(`MOUSE ${activeId} ${point.x} ${point.y}`);
+  sendLine(`MOUSE ${activeId} ${point.x} ${point.y}${modifierSuffix(event)}`);
 });
 screen.addEventListener("pointerleave", () => {
   screen.style.cursor = "crosshair";
 });
-screen.addEventListener("pointerdown", (event) => {
+// PointerEvent.detail stays 0 in this Chromium. The click count is on mousedown.
+screen.addEventListener("mousedown", (event) => {
   if (!ready) return;
+  const button = protocolButton(event.button);
+  if (button === null) return;
   event.preventDefault();
   const point = mapPoint(event);
   if (!point) return;
-  const button = event.button === 2 ? 3 : event.button === 1 ? 2 : 1;
-  sendLine(`MOUSE ${activeId} ${point.x} ${point.y}`);
-  sendLine(`CLICK ${activeId} ${point.x} ${point.y} ${button}`);
+  const count = clickCount(event.detail);
+  buttonCounts.set(button, count);
+  sendLine(`DOWN ${activeId} ${point.x} ${point.y} ${button} ${count}${modifierSuffix(event)}`);
+});
+function releaseButton(event: MouseEvent, button: number): void {
+  const count = buttonCounts.get(button);
+  if (count === undefined) return;
+  buttonCounts.delete(button);
+  if (!ready) return;
+  const point = mapPoint(event, true);
+  if (!point) return;
+  sendLine(`UP ${activeId} ${point.x} ${point.y} ${button} ${count}${modifierSuffix(event)}`);
+}
+screen.addEventListener("mouseup", (event) => {
+  const button = protocolButton(event.button);
+  if (button === null) return;
+  releaseButton(event, button);
+});
+screen.addEventListener("pointercancel", (event) => {
+  for (const button of [...buttonCounts.keys()]) releaseButton(event, button);
 });
 bindThumb(thumbY, "y");
 bindThumb(thumbX, "x");

@@ -65,17 +65,98 @@ test("parses the client offer and preserves free text", () => {
   expect(parseClientLine("CLEAR 0")).toEqual({ kind: "clear", pageId: 0 });
   expect(parseClientLine("REFRESH 0")).toEqual({ kind: "refresh", pageId: 0 });
   expect(parseClientLine("SEARCH")).toMatchObject({ kind: "invalid" });
-  expect(parseClientLine("CLICK 0 10 20 1 ignored")).toEqual({
+  expect(parseClientLine("NOTACOMMAND")).toEqual({ kind: "unknown", command: "NOTACOMMAND" });
+  expect(parseClientLine("HELLO 1")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("CLICK 0 10 20 9")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("KEY 0 Enter")).toMatchObject({ kind: "invalid" });
+});
+
+test("parses pointer gestures, click count, and modifiers", () => {
+  expect(parseClientLine("MOUSE 0 10 20")).toEqual({
+    kind: "mouse",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    modifiers: [],
+  });
+  expect(parseClientLine("MOUSE 0 10 20 shift ctrl alt meta")).toEqual({
+    kind: "mouse",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    modifiers: ["shift", "ctrl", "alt", "meta"],
+  });
+  expect(parseClientLine("MOUSE 0 10 20 ctrl shift")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("DOWN 0 10 20 1 2 shift")).toEqual({
+    kind: "down",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    button: 1,
+    count: 2,
+    modifiers: ["shift"],
+  });
+  expect(parseClientLine("UP 0 10 20 3 shift")).toEqual({
+    kind: "up",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    button: 3,
+    count: 1,
+    modifiers: ["shift"],
+  });
+  expect(parseClientLine("DOWN 0 10 20 shift")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("CLICK 0 10 20")).toEqual({
     kind: "click",
     pageId: 0,
     x: 10,
     y: 20,
     button: 1,
+    count: 1,
+    modifiers: [],
   });
-  expect(parseClientLine("NOTACOMMAND")).toEqual({ kind: "unknown", command: "NOTACOMMAND" });
-  expect(parseClientLine("HELLO 1")).toMatchObject({ kind: "invalid" });
-  expect(parseClientLine("CLICK 0 10 20 9")).toMatchObject({ kind: "invalid" });
-  expect(parseClientLine("KEY 0 Enter")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("CLICK 0 10 20 2")).toEqual({
+    kind: "click",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    button: 2,
+    count: 1,
+    modifiers: [],
+  });
+  expect(parseClientLine("CLICK 0 10 20 1 2 shift")).toEqual({
+    kind: "click",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    button: 1,
+    count: 2,
+    modifiers: ["shift"],
+  });
+  expect(parseClientLine("CLICK 0 10 20 shift")).toEqual({
+    kind: "click",
+    pageId: 0,
+    x: 10,
+    y: 20,
+    button: 1,
+    count: 1,
+    modifiers: ["shift"],
+  });
+  expect(parseClientLine("CLICK 0 10 20 1 ignored")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("KEY 0 a ctrl")).toEqual({ kind: "key", pageId: 0, name: "a", modifiers: ["ctrl"] });
+  expect(parseClientLine("KEY 0 shift ctrl")).toEqual({
+    kind: "key",
+    pageId: 0,
+    name: "shift",
+    modifiers: ["ctrl"],
+  });
+  expect(parseClientLine("KEY 0 shift shift")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("KEY 0 enter shift")).toEqual({
+    kind: "key",
+    pageId: 0,
+    name: "enter",
+    modifiers: ["shift"],
+  });
 });
 
 test("parses server text, including spaced title and error text", () => {
