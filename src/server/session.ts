@@ -34,6 +34,7 @@ import { ResumeRegistry, type ResumedPage } from "./resume";
 import { UploadRegistry } from "./uploads";
 import type { Outbound } from "./outbound";
 import { colorCount, ditherMode, jpegQuality, probeImage, transcodePng, type FrameFormat } from "./codec";
+import { prefsForSession } from "./levels";
 import { cropRgba, decodePng, dirtyRect, encodePng } from "./png";
 
 const KNOWN_PREFS = new Set(["format", "colors", "quality", "dither", "scale", "updates", "newpage"]);
@@ -289,14 +290,15 @@ export class PrpSession {
       this.failHandshake("no common image format");
       return;
     }
-    const preferred = this.prefers.get("format");
+    const prefs = prefsForSession(this.offeredFeatures, this.prefers);
+    const preferred = prefs.get("format");
     this.formats = [...negotiated];
     this.frameFormat = preferred === "png" || preferred === "jpeg" ? (negotiated.includes(preferred) ? preferred : selected) : selected;
-    this.jpegQuality = jpegQuality(this.prefers.get("quality"));
-    this.colorCount = colorCount(this.prefers.get("colors"));
-    this.dither = ditherMode(this.prefers.get("dither"));
-    if (!this.resumeId && !this.scaleFromHello && this.prefers.has("scale")) {
-      const scale = parseDecimal(this.prefers.get("scale") ?? "");
+    this.jpegQuality = jpegQuality(prefs.get("quality"));
+    this.colorCount = colorCount(prefs.get("colors"));
+    this.dither = ditherMode(prefs.get("dither"));
+    if (!this.resumeId && !this.scaleFromHello && prefs.has("scale")) {
+      const scale = parseDecimal(prefs.get("scale") ?? "");
       const problem = scale === null ? "scale is out of range" : viewportError(this.width, this.height, scale);
       if (problem || scale === null) {
         this.failHandshake(problem ?? "scale is out of range");
@@ -316,7 +318,7 @@ export class PrpSession {
     if (this.offeredFeatures.has("newpage")) {
       this.newpage = true;
       features.push("newpage");
-      const policy = this.prefers.get("newpage");
+      const policy = prefs.get("newpage");
       if (policy === "allow" || policy === "block" || policy === "samepage") this.popupPolicy = policy;
     }
     if (this.offeredFeatures.has("search")) {
@@ -326,7 +328,7 @@ export class PrpSession {
     if (this.offeredFeatures.has("updates")) {
       this.updates = true;
       features.push("updates");
-      this.updateInterval = updateIntervalMs(this.prefers.get("updates"));
+      this.updateInterval = updateIntervalMs(prefs.get("updates"));
     }
     if (this.offeredFeatures.has("partial")) {
       this.partial = true;
@@ -574,10 +576,6 @@ export class PrpSession {
       return;
     }
     if (message.kind === "refresh") {
-      if (!this.updates) {
-        this.send(formatError("updates is not negotiated"));
-        return;
-      }
       const pageId = message.pageId;
       this.enqueue(() => this.emitSnapshot(pageId));
       return;

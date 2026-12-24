@@ -75,6 +75,14 @@
     <dialog id="settings" aria-labelledby="settings-title">
       <form id="settings-form" novalidate>
         <h2 id="settings-title">Settings</h2>
+        <section id="settings-level">
+          <h3>Level</h3>
+          <label for="level">Usage</label>
+          <select id="level" disabled>
+            <option value="2" selected>Level 2</option>
+            <option value="1">Level 1</option>
+          </select>
+        </section>
         <section>
           <h3>Viewport</h3>
           <label for="view-width">Width</label>
@@ -108,7 +116,7 @@
             <option value="p">Ordered</option>
           </select>
         </section>
-        <section>
+        <section id="settings-updates">
           <h3>Updates</h3>
           <label for="updates">Snapshots per second</label>
           <select id="updates" disabled>
@@ -116,7 +124,7 @@
             <option value="on">On (4 per second)</option>
           </select>
         </section>
-        <section>
+        <section id="settings-popups">
           <h3>Popups</h3>
           <label for="newpage">New pages</label>
           <select id="newpage" disabled>
@@ -125,7 +133,7 @@
             <option value="samepage">Same page</option>
           </select>
         </section>
-        <section>
+        <section id="settings-map">
           <h3>Map</h3>
           <label for="show-map">Show boxes</label>
           <input id="show-map" type="checkbox" disabled>

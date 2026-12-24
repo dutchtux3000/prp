@@ -74,6 +74,12 @@ header {
   font-size: 0.95rem;
 }
 
+#settings section[hidden],
+#find[hidden],
+#pages[hidden] {
+  display: none;
+}
+
 #settings input,
 #settings select,
 #auth input {

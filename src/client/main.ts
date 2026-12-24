@@ -1,5 +1,6 @@
 import { InboundAssembler } from "../protocol/assemble";
 import type { Area, InboundEvent, ServerMessage } from "../protocol/messages";
+import { locationTarget } from "./location";
 
 const DISPLAY_SCALE = 1;
 let viewWidth = 1024;
@@ -15,6 +16,8 @@ let ditherText = "n";
 let updatesText = "off";
 let popupText = "allow";
 let showMap = false;
+let clientLevel: 1 | 2 = 2;
+const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload auth resume";
 let pendingView = false;
 const rememberedViews = new Map<number, { width: number; height: number }>();
 
@@ -48,6 +51,12 @@ const viewWidthInput = document.querySelector<HTMLInputElement>("#view-width");
 const viewHeightInput = document.querySelector<HTMLInputElement>("#view-height");
 const viewScaleInput = document.querySelector<HTMLInputElement>("#view-scale");
 const showMapInput = document.querySelector<HTMLInputElement>("#show-map");
+const levelSelect = document.querySelector<HTMLSelectElement>("#level");
+const settingsUpdates = document.querySelector<HTMLElement>("#settings-updates");
+const settingsPopups = document.querySelector<HTMLElement>("#settings-popups");
+const settingsMap = document.querySelector<HTMLElement>("#settings-map");
+const settingsNote = document.querySelector<HTMLElement>("#settings-note");
+const pagesEl = document.querySelector<HTMLElement>("#pages");
 const findForm = document.querySelector<HTMLFormElement>("#find");
 const queryInput = document.querySelector<HTMLInputElement>("#query");
 const findNext = document.querySelector<HTMLButtonElement>("#find-next");
@@ -113,6 +122,12 @@ if (
   !viewHeightInput ||
   !viewScaleInput ||
   !showMapInput ||
+  !levelSelect ||
+  !settingsUpdates ||
+  !settingsPopups ||
+  !settingsMap ||
+  !settingsNote ||
+  !pagesEl ||
   !findForm ||
   !queryInput ||
   !findNext ||
@@ -165,6 +180,7 @@ let canBack = false;
 let canForward = false;
 let sawShutdown = false;
 let lastMove = 0;
+let level1Armed = false;
 const buttonCounts = new Map<number, number>();
 let activeId = 0;
 let multipage = false;
@@ -417,7 +433,7 @@ function syncFind(): void {
 }
 
 function syncUpdates(): void {
-  refreshButton.disabled = !ready || !updatesEnabled;
+  refreshButton.disabled = !ready;
 }
 
 function clearAuth(): void {
@@ -457,12 +473,13 @@ function setReady(value: boolean): void {
   viewWidthInput.disabled = !value;
   viewHeightInput.disabled = !value;
   viewScaleInput.disabled = !value;
-  showMapInput.disabled = !value;
+  showMapInput.disabled = !value || clientLevel !== 2;
   formatSelect.disabled = !value;
   qualityInput.disabled = !value;
   colorsSelect.disabled = !value;
-  updatesSelect.disabled = !value;
-  newpageSelect.disabled = !value;
+  updatesSelect.disabled = !value || clientLevel !== 2;
+  newpageSelect.disabled = !value || clientLevel !== 2;
+  levelSelect.disabled = !value;
   settingsApply.disabled = !value;
   syncDither();
   newPageButton.disabled = !value || !multipage;
@@ -837,7 +854,7 @@ function cursorFor(area: Area | null): string {
 
 function renderMapOverlay(page: PageView | null): void {
   mapOverlay.replaceChildren();
-  if (!showMap || !page) {
+  if (clientLevel !== 2 || !showMap || !page) {
     mapOverlay.hidden = true;
     return;
   }
@@ -859,6 +876,34 @@ function renderMapOverlay(page: PageView | null): void {
 
 function syncDither(): void {
   ditherSelect.disabled = !ready || colorsSelect.value === "";
+}
+
+function formLevel(): 1 | 2 {
+  return levelSelect.value === "1" ? 1 : 2;
+}
+
+function syncLevelFields(level: 1 | 2): void {
+  const advanced = level === 2;
+  settingsUpdates.hidden = !advanced;
+  settingsPopups.hidden = !advanced;
+  settingsMap.hidden = !advanced;
+  settingsNote.textContent = advanced
+    ? "Picture, updates, and popups apply when the session reconnects. Viewport and map boxes apply immediately."
+    : "Picture applies when the session reconnects. Viewport applies immediately.";
+}
+
+function applyLevelChrome(): void {
+  const advanced = clientLevel === 2;
+  findForm.hidden = !advanced;
+  pagesEl.hidden = !advanced;
+  reconnectButton.hidden = !advanced;
+  uploadsEl.hidden = !advanced;
+  syncLevelFields(clientLevel);
+  if (!advanced) {
+    mapOverlay.replaceChildren();
+    mapOverlay.hidden = true;
+    screen.style.cursor = "crosshair";
+  }
 }
 
 function syncViewForm(page: PageView, force = false): void {
@@ -921,7 +966,9 @@ function fillSettingsForm(): void {
   updatesSelect.value = updatesText;
   newpageSelect.value = popupText;
   showMapInput.checked = showMap;
+  levelSelect.value = String(clientLevel);
   syncDither();
+  syncLevelFields(clientLevel);
 }
 
 function flushPendingView(): void {
@@ -956,14 +1003,15 @@ function applySettings(): void {
   const updates = updatesSelect.value;
   const popups = newpageSelect.value;
   const maps = showMapInput.checked;
+  const level = formLevel();
   const page = currentPage();
   const prefsChanged =
     format !== pictureFormat ||
     quality !== jpegQualityText ||
     colors !== colorText ||
     dither !== ditherText ||
-    updates !== updatesText ||
-    popups !== popupText;
+    (level === 2 && (updates !== updatesText || popups !== popupText));
+  const levelChanged = level !== clientLevel;
   const viewChanged =
     width !== (page?.viewWidth ?? viewWidth) ||
     height !== (page?.viewHeight ?? viewHeight) ||
@@ -975,6 +1023,7 @@ function applySettings(): void {
   updatesText = updates;
   popupText = popups;
   showMap = maps;
+  clientLevel = level;
   viewWidth = width;
   viewHeight = height;
   viewScale = scale;
@@ -985,8 +1034,9 @@ function applySettings(): void {
     rememberedViews.set(page.id, { width, height });
   }
   settingsDialog.close();
+  applyLevelChrome();
   renderMapOverlay(currentPage());
-  if (prefsChanged) {
+  if (prefsChanged || levelChanged) {
     pendingView = viewChanged;
     connect();
     return;
@@ -1329,7 +1379,7 @@ async function onInbound(event: InboundEvent): Promise<void> {
 }
 
 function connect(): void {
-  const resumeToken = resumeEnabled && sessionId ? sessionId : "";
+  const resumeToken = clientLevel === 2 && resumeEnabled && sessionId ? sessionId : "";
   if (!resumeToken) rememberedViews.clear();
   if (socket && socket.readyState !== WebSocket.CLOSED) recordNetwork("note", "disconnected");
   expectImage = null;
@@ -1369,14 +1419,17 @@ function connect(): void {
       ? `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText} ${resumeToken}`
       : `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText}`;
     sendLine(hello);
-    sendLine("FEATURES scroll multipage newpage search updates partial upload auth resume");
+    sendLine(`FEATURES ${clientLevel === 1 ? "scroll" : LEVEL2_FEATURES}`);
     sendLine("FORMATS png jpeg");
     sendLine(`PREFER format ${format}`);
     sendLine(`PREFER quality ${jpegQualityText}`);
     if (colorText) sendLine(`PREFER colors ${colorText}`);
     sendLine(`PREFER dither ${ditherText}`);
-    sendLine(`PREFER updates ${updatesText}`);
-    sendLine(`PREFER newpage ${popupText}`);
+    sendLine(`PREFER scale ${viewScaleText}`);
+    if (clientLevel === 2) {
+      sendLine(`PREFER updates ${updatesText}`);
+      sendLine(`PREFER newpage ${popupText}`);
+    }
     sendLine("READY");
     setStatus("handshake");
   });
@@ -1428,6 +1481,13 @@ keyCapture.addEventListener("compositionend", (event) => {
 keyCapture.addEventListener("keydown", (event) => {
   if (!textFocus) return;
   const named = namedKey(event.key);
+  if (clientLevel === 1) {
+    if (named === "enter" || named === "backspace") {
+      event.preventDefault();
+      sendLine(`KEY ${activeId} ${named}`);
+    }
+    return;
+  }
   if (named) {
     event.preventDefault();
     sendLine(`KEY ${activeId} ${named}${modifierSuffix(event)}`);
@@ -1437,6 +1497,18 @@ keyCapture.addEventListener("keydown", (event) => {
     event.preventDefault();
     sendLine(`KEY ${activeId} ${event.key.toLowerCase()}${modifierSuffix(event)}`);
   }
+});
+window.addEventListener("keydown", (event) => {
+  if (clientLevel !== 1 || !ready) return;
+  if (event.key !== "PageUp" && event.key !== "PageDown") return;
+  if (settingsDialog.open || authDialog.open) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && target !== keyCapture && target.closest("input, textarea, select")) return;
+  const page = currentPage();
+  if (!page) return;
+  event.preventDefault();
+  const delta = event.key === "PageDown" ? page.viewHeight : -page.viewHeight;
+  setScroll(page, page.scrollX, page.scrollY + delta, true);
 });
 keyCapture.addEventListener("beforeinput", (event) => {
   if (!textFocus || composing) return;
@@ -1457,6 +1529,9 @@ settingsForm.addEventListener("submit", (event) => {
 colorsSelect.addEventListener("change", () => {
   syncDither();
 });
+levelSelect.addEventListener("change", () => {
+  syncLevelFields(formLevel());
+});
 
 testsButton.addEventListener("click", () => {
   if (testsButton.disabled) return;
@@ -1468,15 +1543,16 @@ testsButton.addEventListener("click", () => {
 });
 navForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const raw = urlInput.value.trim();
-  if (!ready || raw.length === 0 || raw.includes(" ") || raw.includes("\n")) {
-    if (raw.includes(" ") || raw.includes("\n")) setStatus("url cannot contain spaces");
+  const target = locationTarget(urlInput.value);
+  if (!ready || !target) {
+    if (urlInput.value.trim().length > 0) setStatus("url is not valid");
     return;
   }
   const page = currentPage();
   if (page) resetScroll(page);
-  shownUrl = urlInput.value;
-  sendLine(`NAV ${activeId} ${raw}`);
+  urlInput.value = target;
+  shownUrl = target;
+  sendLine(`NAV ${activeId} ${target}`);
 });
 
 backButton.addEventListener("click", () => {
@@ -1541,6 +1617,10 @@ screen.addEventListener("pointerdown", (event) => {
   }
 });
 screen.addEventListener("pointermove", (event) => {
+  if (clientLevel === 1) {
+    screen.style.cursor = "crosshair";
+    return;
+  }
   const hovering = mapPoint(event);
   const page = currentPage();
   screen.style.cursor = cursorFor(hovering && page ? areaAt(page, hovering.x, hovering.y) : null);
@@ -1563,6 +1643,10 @@ screen.addEventListener("mousedown", (event) => {
   event.preventDefault();
   const point = mapPoint(event);
   if (!point) return;
+  if (clientLevel === 1) {
+    level1Armed = button === 1;
+    return;
+  }
   const count = clickCount(event.detail);
   buttonCounts.set(button, count);
   sendLine(`DOWN ${activeId} ${point.x} ${point.y} ${button} ${count}${modifierSuffix(event)}`);
@@ -1579,9 +1663,19 @@ function releaseButton(event: MouseEvent, button: number): void {
 screen.addEventListener("mouseup", (event) => {
   const button = protocolButton(event.button);
   if (button === null) return;
+  if (clientLevel === 1) {
+    const armed = level1Armed;
+    level1Armed = false;
+    if (!armed || button !== 1 || !ready) return;
+    const point = mapPoint(event);
+    if (!point) return;
+    sendLine(`CLICK ${activeId} ${point.x} ${point.y}`);
+    return;
+  }
   releaseButton(event, button);
 });
 screen.addEventListener("pointercancel", (event) => {
+  level1Armed = false;
   for (const button of [...buttonCounts.keys()]) releaseButton(event, button);
 });
 bindThumb(thumbY, "y");

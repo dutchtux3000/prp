@@ -100,7 +100,9 @@ test("serves the shell, fixture, and health", async () => {
   expect(await page.text()).toContain('<canvas id="screen"');
   const script = await fetch(`${server.origin}/assets/client.js`);
   expect(script.headers.get("content-type")).toContain("javascript");
-  expect(await script.text()).toContain("FEATURES scroll");
+  const source = await script.text();
+  expect(source).toContain("scroll multipage newpage search updates partial upload auth resume");
+  expect(source).toContain("FEATURES ");
   const fixture = await fetch(`${server.origin}/tests/fixture`);
   expect(await fixture.text()).toContain("PRP Fixture");
   const testsPage = await fetch(`${server.origin}/tests`);

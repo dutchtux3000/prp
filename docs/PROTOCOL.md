@@ -25,6 +25,7 @@ PRP provides a remote-browser session in which:
 - The client controls scroll position and receives only the visible portion of each page.
 - Image format, color depth, update behaviour, and other options are negotiated.
 - Binary transfers (images) use WebSocket binary frames. Downloads and uploads use plain HTTP streams whose lifetime is tied to the WebSocket session.
+- A client may implement Level 1, and it may add any part of Level 2. Both are version 1. Section 6.6 defines them.
 
 ### 2. Terminology
 
@@ -33,6 +34,7 @@ PRP provides a remote-browser session in which:
 - **Viewport**: The rectangular region the client wishes to see for a given page.
 - **Content size**: The full scrollable dimensions of a page.
 - **Feature**: An optional capability advertised during handshake.
+- **Level**: A client profile for version 1. Level 1 is the picture of one page. Level 2 is the further behavior in section 6.6. A level is not a protocol version and has no token on the wire.
 
 ### 3. Transport
 
@@ -62,6 +64,8 @@ COMMAND [arg ...]
 The current version is **1**.
 
 The version is supplied as the first argument of the `HELLO` command. A server that does not support the offered version MUST send an `ERROR` and close the connection.
+
+Level 1 and Level 2 in section 6.6 use version 1. They do not add a version number.
 
 ### 6. Handshake and Session Establishment
 
@@ -105,6 +109,7 @@ Features are short tokens. Both sides advertise support; only the intersection i
 **Base protocol (always available, no feature flag required):**
 
 - History (`BACK`, `FORWARD`, `RELOAD`, `HISTORY`)
+- Refresh (`REFRESH`)
 - Ping (`PING` / `PONG`)
 - Shutdown (`SHUTDOWN`, `QUIT`)
 
@@ -133,7 +138,7 @@ May be sent multiple times. Defined keys:
 | Key       | Example values       | Meaning                                      |
 |-----------|----------------------|----------------------------------------------|
 | `format`  | `ab8`, `png`         | Preferred image format                       |
-| `colors`  | `2`, `16`, `216`, `256` | Maximum colors (WRP-style)                |
+| `colors`  | `2`, `16`, `216`, `256` | Palette size before encoding              |
 | `quality` | `75`                 | JPEG quality (1–100)                         |
 | `dither`  | `d`, `n`, `p`        | Dither mode                                  |
 | `scale`   | `1.0`                | Default zoom                                 |
@@ -152,6 +157,72 @@ Requires feature `resume`. The server advertises `resume` only when the client o
 - A connection that presents a live session id becomes the owner. The previous socket is closed with `SHUTDOWN resumed`.
 - An unknown, expired, or discarded id is `ERROR resume failed`, and the server closes the connection. The error does not distinguish those cases.
 - The next disconnect is retained only when the new handshake also negotiated `resume`.
+
+#### 6.6. Client levels
+
+Level 1 and Level 2 are client profiles for version 1. The level has no token on `HELLO` or on any other line. A client shows its profile by the features it offers and the commands it sends. A command is accepted or rejected under the rules in the rest of this document.
+
+**Level 1** is one page, shown as a picture of the viewport.
+
+The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `multipage`, `partial`, `resume`, `search`, `updates`, `newpage`, `auth`, and `upload`. With `newpage` not negotiated, the server closes a tab or window the browser opens, and the session keeps a single page.
+
+`partial` is not negotiated, so every snapshot carries a full `FRAME` of the viewport. The snapshot also carries `TITLE`, `HISTORY`, `FOCUS`, and `STATUS`. It carries `SIZE` when `scroll` is negotiated. The server sends `MAP` and the `AREA` lines that follow it. A Level 1 client ignores `MAP` and `AREA`.
+
+| Action | Lines |
+|--------|-------|
+| Open the session at a width, height, and zoom | `HELLO` with `version`, `width`, `height`, and `scale` |
+| Change width, height, or zoom | `VIEW` |
+| Choose the image type | `FORMATS` and `PREFER format` |
+| Choose the palette and dither | `PREFER colors` and `PREFER dither` |
+| Choose JPEG quality | `PREFER quality` |
+| Open an `http` or `https` address | `NAV` |
+| Open words that are not an address | The client turns the words into an `http` or `https` URL and sends `NAV` |
+| Back, and forward through history | `BACK`, `FORWARD` |
+| Reload the document | `RELOAD` |
+| Take a new picture of the loaded page | `REFRESH` |
+| Click a point in the picture | `CLICK page_id x y` |
+| Move up or down by one viewport | `SCROLL` |
+| Type a string | `TYPE` |
+| Backspace, or Enter | `KEY backspace`, `KEY enter` |
+| See whether the keyboard is in a field | `FOCUS` |
+| See the size of the page | `SIZE` |
+| Take a file the page downloads | `DOWNLOAD` |
+| Time a sample image | `TEST` |
+| Leave | `QUIT` |
+
+- `CLICK page_id x y` is the left button and count 1. The point may lie on a scrollbar drawn in the viewport.
+- Page up and page down send `SCROLL`. `scroll_y` moves by the viewport height from the position the client last sent, and `scroll_x` stays the same. The first position is `0 0`. `KEY pageup` and `KEY pagedown` do not move the page. The server ignores `KEY` and `TYPE` when the latest `FOCUS` for that page is `none`.
+- `FOCUS page_id none` means the keyboard is not in a field. `FOCUS page_id area_id` means it is. The area id matches an `AREA` on that page. A Level 1 client does not need the area's type.
+- When the server applies `TYPE` or `KEY`, it sends a snapshot.
+- The client reads a long page by sending `SCROLL` and receiving a `FRAME` of the viewport. Width and height stay positive. The server sends only content that intersects the viewport.
+- `PING`, `PONG`, and `LIST` are available. A Level 1 client may omit them.
+
+A Level 1 offer:
+
+```
+HELLO 1 1024 768 1
+FEATURES scroll
+FORMATS png jpeg
+PREFER format png
+PREFER colors 216
+PREFER dither n
+PREFER quality 75
+PREFER scale 1
+READY
+```
+
+**Level 2** is the rest of this protocol. A client may use any part of it. For each part below that names a feature, the client offers that feature.
+
+- More than one page: feature `multipage`, the commands `NEWPAGE`, `CLOSE`, and `LIST`, the replies `PAGES` and `PAGE`, and `PREFER newpage` with `allow`, `block`, or `samepage`.
+- In-page find: feature `search`, the commands `SEARCH`, `NEXT`, `PREV`, and `CLEAR`, and the replies `MATCH` and `NOMATCH`.
+- A notice that the page changed: feature `updates` and the line `CHANGED`.
+- A picture of only the changed rectangle: feature `partial`, and `FRAME` with `x y`.
+- Sign-in: feature `auth`, the line `AUTHREQ`, and the command `AUTH`.
+- Sending a file to the page: feature `upload` and the line `UPLOAD`.
+- Reconnect: feature `resume` and `session_id` on `HELLO`.
+- Pointer actions beyond one left click: `MOUSE`, `DOWN`, `UP`, a `button` other than `1`, a `count` other than `1`, and the modifiers `shift`, `ctrl`, `alt`, and `meta`.
+- `KEY` names other than `enter` and `backspace`, and a modifier on `KEY`. `KEY 0 a ctrl` is one such line.
+- Reading `MAP` and `AREA` for hit targets. The server sends those lines to every client.
 
 ### 7. Page Management
 
@@ -256,7 +327,7 @@ A `modifier` is `shift`, `ctrl`, `alt`, or `meta`. Zero or more may follow the o
 - `MOUSE` moves the pointer and does not change which buttons are down. Clients SHOULD throttle it (for example to 20 messages per second or fewer). A drag repeats `MOUSE` between `DOWN` and `UP`.
 - The server holds the named modifier keys only while it performs that command, then releases them. A gesture that needs a modifier repeats it on every line of the gesture. `TYPE` takes no modifiers.
 - A point outside the viewport is ignored for `MOUSE`, `DOWN`, and `CLICK`. `UP` still releases the button, at the nearest point inside the viewport, so a button cannot stay down.
-- The server sends a snapshot after `UP` and `CLICK`. `MOUSE` and `DOWN` do not send a frame by themselves.
+- The server sends a snapshot after `UP` and `CLICK`. It also sends a snapshot after `TYPE`, and after a `KEY` it applies. `MOUSE` and `DOWN` do not send a frame by themselves. A `TYPE` or `KEY` the server ignores does not send a snapshot. Section 6.6 lists the lines a Level 1 client sends.
 - `TYPE`: everything after `page_id` is the text (spaces allowed).
 - `KEY` names are `enter`, `backspace`, `tab`, `escape`, `up`, `down`, `left`, `right`, `pageup`, `pagedown`, `home`, `end`, `delete`, `space`, `shift`, `ctrl`, `alt`, `meta`, one letter `a` through `z`, or one digit `0` through `9`. A name outside that set is `ERROR unknown key`.
 - When the `KEY` name is itself `shift`, `ctrl`, `alt`, or `meta`, that same modifier MUST NOT be repeated after the name. `KEY 0 shift shift` is invalid. `KEY 0 a ctrl` is Control+A.
@@ -294,7 +365,7 @@ Immediately followed by a binary WebSocket frame of exactly `length` bytes.
 - The server advertises `partial` only when the client offers it.
 - Without negotiated `partial`, `x y` is omitted and `width` and `height` are the full viewport image.
 - With negotiated `partial`, the first frame for a page is a full viewport image. `VIEW` starts again with a full viewport image. After that, a snapshot whose pixels changed in a smaller rectangle sends one `FRAME`. Its `width` and `height` are the rectangle, and its `x y` is the rectangle's top-left corner in the same pixel grid as the full frame. That grid is the viewport. Zoom changes how large the page is drawn inside the viewport and does not change the grid.
-- A change that covers the whole viewport is a full frame. A snapshot with no pixel change omits `FRAME`.
+- When `partial` is negotiated, a change that covers the whole viewport is a full frame, and a snapshot with no pixel change omits `FRAME`.
 - The client draws a partial frame on top of the previous composite for that page and keeps the composite when it switches pages.
 
 ```
@@ -303,6 +374,7 @@ AREA page_id id x y w h type [href]
 ```
 
 - Exactly `count` `AREA` lines follow a `MAP`.
+- The server sends `MAP` and `AREA` to every client. A Level 1 client ignores them and clicks with `CLICK`. Section 6.6 defines that profile.
 - `type` examples: `a`, `button`, `input`, `textarea`, `select`, `scroll`.
 - `href` is optional and MUST NOT contain spaces.
 
@@ -360,7 +432,21 @@ NOMATCH page_id
 - Without negotiated `search`, these commands send `ERROR search is not negotiated`.
 - An unknown page id sends `ERROR unknown page`.
 
-### 13. Updates
+### 13. Refresh and updates
+
+**Refresh (base protocol)**
+
+**Client → Server**
+
+```
+REFRESH page_id
+```
+
+- `REFRESH` sends a snapshot of the page that is already loaded. It does not send `CHANGED`. It needs no feature flag.
+- The frame in that snapshot follows section 11.
+- An unknown page id sends `ERROR unknown page`.
+
+**Change notices**
 
 Requires feature `updates`. The server advertises `updates` only when the client offers it.
 
@@ -370,17 +456,9 @@ Requires feature `updates`. The server advertises `updates` only when the client
 CHANGED page_id
 ```
 
-**Client → Server**
-
-```
-REFRESH page_id
-```
-
 - `PREFER updates off` is the default. `on` allows at most 4 spontaneous updates per second on each page. An integer from 1 to 30 allows that many per second. Any other value is ignored and means off.
-- A spontaneous update is a DOM change that happens outside a client command. The server sends `CHANGED page_id` and then a full snapshot. Changes that happen while a command is running are part of that command's snapshot and do not send `CHANGED`.
+- A spontaneous update is a DOM change that happens outside a client command. The server sends `CHANGED page_id` and then a snapshot. Changes that happen while a command is running are part of that command's snapshot and do not send `CHANGED`.
 - Until feature `partial` is negotiated, these snapshots are full frames. When `partial` is negotiated, the frame in a snapshot follows the dirty-rectangle rules in section 11.
-- `REFRESH` sends a full snapshot and does not send `CHANGED`. It requires negotiated `updates`.
-- Without negotiated `updates`, `REFRESH` sends `ERROR updates is not negotiated`.
 - An unknown page id sends `ERROR unknown page`.
 
 ### 14. Downloads and Uploads

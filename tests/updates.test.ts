@@ -66,17 +66,30 @@ async function openUpdates(client: PrpClient, path = "/tests/updates"): Promise<
   );
 }
 
-test("rejects refresh until updates is negotiated", async () => {
+test("refreshes the current page without the updates feature", async () => {
   const client = await openedClient();
   await handshake(client, "scroll");
   expect(messages(client.events).find((message) => message.kind === "features")).toEqual({
     kind: "features",
     features: ["scroll"],
   });
+  await openUpdates(client);
+  const beforeClick = client.events.length;
+  client.send("CLICK 0 140 34 1");
+  await client.waitFor(() => client.events.slice(beforeClick).some((event) => event.type === "frame"));
+  const clicked = newestFrame(client.events.slice(beforeClick));
+  if (!clicked) throw new Error("missing click frame");
+  expect(rgba(decodePng(clicked.bytes), 40, 40)).toEqual([255, 0, 0, 255]);
+  await Bun.sleep(600);
+  expect(messages(client.events).some((message) => message.kind === "changed")).toBe(false);
+  const beforeRefresh = client.events.length;
   client.send("REFRESH 0");
-  await client.waitFor(() =>
-    messages(client.events).some((message) => message.kind === "error" && message.text === "updates is not negotiated"),
-  );
+  await client.waitFor(() => client.events.slice(beforeRefresh).some((event) => event.type === "frame"));
+  const refreshed = newestFrame(client.events.slice(beforeRefresh));
+  if (!refreshed) throw new Error("missing refresh frame");
+  expect(messages(client.events.slice(beforeRefresh)).some((message) => message.kind === "changed")).toBe(false);
+  expect(messages(client.events.slice(beforeRefresh)).some((message) => message.kind === "error")).toBe(false);
+  expect(rgba(decodePng(refreshed.bytes), 40, 40)).toEqual([0, 0, 255, 255]);
   client.close();
 }, 20_000);
 
