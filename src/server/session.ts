@@ -33,7 +33,7 @@ import { DownloadRegistry } from "./downloads";
 import { ResumeRegistry, type ResumedPage } from "./resume";
 import { UploadRegistry } from "./uploads";
 import type { Outbound } from "./outbound";
-import { colorCount, ditherMode, jpegQuality, probeImage, transcodePng, type FrameFormat } from "./codec";
+import { colorCount, ditherMode, IMPLEMENTED_FORMATS, isFrameFormat, jpegQuality, probeImage, transcodePng, type FrameFormat } from "./codec";
 import { prefsForSession } from "./levels";
 import { cropRgba, decodePng, dirtyRect, encodePng } from "./png";
 
@@ -149,6 +149,7 @@ export class PrpSession {
     private readonly downloads: DownloadRegistry,
     private readonly uploads: UploadRegistry,
     private readonly registry: ResumeRegistry,
+    private readonly loadDelayMs: number,
     private readonly onClosed: () => void,
   ) {}
 
@@ -284,7 +285,7 @@ export class PrpSession {
       this.timer = null;
     }
     const offered = this.offeredFormats.size > 0 ? this.offeredFormats : new Set(["png"]);
-    const negotiated = (["png", "jpeg"] as const).filter((format) => offered.has(format));
+    const negotiated = IMPLEMENTED_FORMATS.filter((format) => offered.has(format));
     const selected = negotiated[0];
     if (!selected) {
       this.failHandshake("no common image format");
@@ -293,7 +294,7 @@ export class PrpSession {
     const prefs = prefsForSession(this.offeredFeatures, this.prefers);
     const preferred = prefs.get("format");
     this.formats = [...negotiated];
-    this.frameFormat = preferred === "png" || preferred === "jpeg" ? (negotiated.includes(preferred) ? preferred : selected) : selected;
+    this.frameFormat = isFrameFormat(preferred) && negotiated.includes(preferred) ? preferred : selected;
     this.jpegQuality = jpegQuality(prefs.get("quality"));
     this.colorCount = colorCount(prefs.get("colors"));
     this.dither = ditherMode(prefs.get("dither"));
@@ -511,7 +512,7 @@ export class PrpSession {
       return;
     }
     if (message.kind === "test") {
-      const format = message.format === "png" || message.format === "jpeg" ? message.format : null;
+      const format = isFrameFormat(message.format) ? message.format : null;
       if (!format || !this.formats.includes(format)) {
         this.send(formatError("unsupported format"));
         return;
@@ -628,9 +629,15 @@ export class PrpSession {
       const modifiers = message.modifiers;
       this.enqueue(async () => {
         if (!this.remote || !this.pages.has(pageId)) return;
-        await this.remote.up(pageId, point.x, point.y, button, count, modifiers);
+        const loaded = await this.remote.withLoad(pageId, async () => {
+          const remote = this.remote;
+          if (!remote || !this.pages.has(pageId)) return;
+          await remote.up(pageId, point.x, point.y, button, count, modifiers);
+          if (!this.pages.has(pageId)) return;
+          await remote.settle(pageId);
+        });
         if (!this.pages.has(pageId)) return;
-        await this.remote.settle(pageId);
+        if (loaded) await this.pauseAfterLoad();
         await this.emitSnapshot(pageId);
       });
       return;
@@ -645,9 +652,15 @@ export class PrpSession {
       const modifiers = message.modifiers;
       this.enqueue(async () => {
         if (!this.remote || !this.pages.has(pageId)) return;
-        await this.remote.click(pageId, point.x, point.y, button, count, modifiers);
+        const loaded = await this.remote.withLoad(pageId, async () => {
+          const remote = this.remote;
+          if (!remote || !this.pages.has(pageId)) return;
+          await remote.click(pageId, point.x, point.y, button, count, modifiers);
+          if (!this.pages.has(pageId)) return;
+          await remote.settle(pageId);
+        });
         if (!this.pages.has(pageId)) return;
-        await this.remote.settle(pageId);
+        if (loaded) await this.pauseAfterLoad();
         await this.emitSnapshot(pageId);
       });
       return;
@@ -657,7 +670,10 @@ export class PrpSession {
       this.enqueue(async () => {
         const page = this.pages.get(pageId);
         if (!this.remote || !page?.textFocus) return;
-        await this.remote.type(pageId, message.text);
+        const loaded = await this.remote.withLoad(pageId, async () => {
+          await this.remote?.type(pageId, message.text);
+        });
+        if (loaded) await this.pauseAfterLoad();
         await this.emitSnapshot(pageId);
       });
       return;
@@ -672,7 +688,10 @@ export class PrpSession {
       this.enqueue(async () => {
         const page = this.pages.get(pageId);
         if (!this.remote || !page?.textFocus) return;
-        await this.remote.press(pageId, name, message.modifiers);
+        const loaded = await this.remote.withLoad(pageId, async () => {
+          await this.remote?.press(pageId, name, message.modifiers);
+        });
+        if (loaded) await this.pauseAfterLoad();
         await this.emitSnapshot(pageId);
       });
     }
@@ -754,7 +773,8 @@ export class PrpSession {
     this.pages.set(id, { id, width: template.width, height: template.height, textFocus: false });
     console.info(`prp page open ${id}`);
     this.send(formatPage(id, remote.url(id)));
-    await remote.settle(id);
+    const loaded = await remote.withLoad(id, () => remote.settle(id));
+    if (loaded) await this.pauseAfterLoad();
     await this.emitSnapshot(id);
   }
 
@@ -770,7 +790,13 @@ export class PrpSession {
     try {
       const path = url === "about:blank" ? url : new URL(url).pathname;
       console.info(`prp navigate ${path}`);
-      await this.remote.goto(pageId, url);
+      const loaded = await this.remote.withLoad(pageId, () => {
+        const remote = this.remote;
+        if (!remote) return Promise.resolve();
+        return remote.goto(pageId, url);
+      });
+      if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+      if (loaded) await this.pauseAfterLoad();
     } catch {
       if (this.closed) return;
       console.info("prp navigate failed");
@@ -785,13 +811,19 @@ export class PrpSession {
     if (!this.remote || !this.pages.has(pageId)) return;
     this.finds.delete(pageId);
     this.send(formatStatus(pageId, 1, this.remote.url(pageId)));
+    let loaded = false;
     try {
-      if (direction === "back") await this.remote.back(pageId);
-      else await this.remote.forward(pageId);
+      loaded = await this.remote.withLoad(pageId, async () => {
+        const remote = this.remote;
+        if (!remote) return;
+        if (direction === "back") await remote.back(pageId);
+        else await remote.forward(pageId);
+      });
     } catch {
       this.send(formatError("navigation failed", pageId));
     }
     if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+    if (loaded) await this.pauseAfterLoad();
     await this.emitSnapshot(pageId);
   }
 
@@ -803,7 +835,13 @@ export class PrpSession {
     try {
       const path = current === "about:blank" ? current : new URL(current).pathname;
       console.info(`prp reload ${path}`);
-      await this.remote.reload(pageId);
+      const loaded = await this.remote.withLoad(pageId, () => {
+        const remote = this.remote;
+        if (!remote) return Promise.resolve();
+        return remote.reload(pageId);
+      });
+      if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+      if (loaded) await this.pauseAfterLoad();
     } catch {
       if (this.closed) return;
       console.info("prp reload failed");
@@ -901,6 +939,13 @@ export class PrpSession {
     for (const area of snap.areas) this.send(formatArea(pageId, area));
     this.send(formatFocus(pageId, snap.focus));
     this.send(formatStatus(pageId, 0, snap.url));
+  }
+
+  // Spontaneous updates already follow a slow paint. With those off, hold the
+  // snapshot until PRP_LOAD_DELAY_MS after the document load event.
+  private async pauseAfterLoad(): Promise<void> {
+    if (this.updateInterval !== null || this.loadDelayMs <= 0 || this.closed) return;
+    await new Promise((resolve) => setTimeout(resolve, this.loadDelayMs));
   }
 
   private sendFrame(pageId: number, png: Uint8Array): void {
@@ -1180,6 +1225,7 @@ export class PrpSession {
       if (!this.remote || !this.pages.has(pageId)) return;
       await this.remote.waitForNewerNav(pageId, seen);
       if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+      if (this.remote.mainNavCount(pageId) > seen) await this.pauseAfterLoad();
       await this.emitSnapshot(pageId);
     });
   }

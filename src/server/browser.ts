@@ -612,6 +612,34 @@ export class RemoteSession {
     await page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {});
   }
 
+  // True when this action dispatched a document load. The listener is attached
+  // before the action, so a load that finishes inside goto or settle counts.
+  async withLoad(id: number, action: () => Promise<void>): Promise<boolean> {
+    const page = this.slots.get(id)?.page;
+    if (!page || page.isClosed()) {
+      await action();
+      return false;
+    }
+    let loaded = false;
+    const onLoad = () => {
+      loaded = true;
+    };
+    page.on("load", onLoad);
+    try {
+      await action();
+      if (!loaded && !page.isClosed()) {
+        const pending = await page.evaluate(() => document.readyState !== "complete").catch(() => false);
+        if (pending) {
+          await page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {});
+          loaded = await page.evaluate(() => document.readyState === "complete").catch(() => false);
+        }
+      }
+    } finally {
+      page.off("load", onLoad);
+    }
+    return loaded;
+  }
+
   async type(id: number, text: string): Promise<void> {
     await this.page(id).keyboard.insertText(text);
   }

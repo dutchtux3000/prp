@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Settle</title>
+    <style>
+      html, body { margin: 0; background: #fff; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      #swatch { position: absolute; left: 40px; top: 40px; width: 80px; height: 80px; background: #ff0000; }
+    </style>
+  </head>
+  <body>
+    <div id="swatch"></div>
+    <script>
+      window.addEventListener("load", () => {
+        setTimeout(() => {
+          const swatch = document.getElementById("swatch");
+          if (swatch) swatch.style.background = "#0000ff";
+        }, 1200);
+      });
+    </script>
+  </body>
+</html>

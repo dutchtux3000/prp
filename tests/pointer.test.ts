@@ -7,7 +7,7 @@ import { PrpClient } from "./socket";
 let server: RunningServer;
 
 beforeAll(async () => {
-  server = await startServer({ port: 0, hostname: "127.0.0.1" });
+  server = await startServer({ port: 0, hostname: "127.0.0.1", loadDelayMs: 0 });
 });
 
 afterAll(async () => {

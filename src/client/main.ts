@@ -9,7 +9,7 @@ let viewScale = 1;
 let viewScaleText = "1";
 let frameEpoch = 0;
 let shownUrl = "";
-let pictureFormat: "png" | "jpeg" = "png";
+let pictureFormat: "png" | "jpeg" | "gif" = "png";
 let jpegQualityText = "90";
 let colorText = "";
 let ditherText = "n";
@@ -506,6 +506,7 @@ function imageHeader(text: string): { format: string; width: number; height: num
 function imageMime(format: string): string | null {
   if (format === "png") return "image/png";
   if (format === "jpeg") return "image/jpeg";
+  if (format === "gif") return "image/gif";
   return null;
 }
 
@@ -946,7 +947,7 @@ function settingsProblem(): string {
   if (colors !== "" && colors !== "2" && colors !== "16" && colors !== "216" && colors !== "256") return "colors are out of range";
   const updates = updatesSelect.value;
   if (updates !== "off" && updates !== "on" && !/^(?:[1-9]|[12]\d|30)$/.test(updates)) return "updates are out of range";
-  if (formatSelect.value !== "png" && formatSelect.value !== "jpeg") return "format is not supported";
+  if (formatSelect.value !== "png" && formatSelect.value !== "jpeg" && formatSelect.value !== "gif") return "format is not supported";
   if (ditherSelect.value !== "n" && ditherSelect.value !== "d" && ditherSelect.value !== "p") return "dither is not supported";
   if (newpageSelect.value !== "allow" && newpageSelect.value !== "block" && newpageSelect.value !== "samepage") {
     return "popups are not supported";
@@ -996,7 +997,7 @@ function applySettings(): void {
   const height = Number(viewHeightInput.value.trim());
   const scaleText = viewScaleInput.value.trim();
   const scale = Number(scaleText);
-  const format = formatSelect.value === "jpeg" ? "jpeg" : "png";
+  const format = formatSelect.value === "jpeg" || formatSelect.value === "gif" ? formatSelect.value : "png";
   const quality = qualityInput.value.trim();
   const colors = colorsSelect.value;
   const dither = ditherSelect.value;
@@ -1049,11 +1050,18 @@ function applySettings(): void {
 function imageType(format: string): string | null {
   if (format === "png") return "image/png";
   if (format === "jpeg") return "image/jpeg";
+  if (format === "gif") return "image/gif";
   return null;
 }
 
-function selectedFormat(): "png" | "jpeg" {
+function selectedFormat(): "png" | "jpeg" | "gif" {
   return pictureFormat;
+}
+
+function probeLabel(format: "png" | "jpeg" | "gif"): string {
+  if (format === "jpeg") return "Test JPEG";
+  if (format === "gif") return "Test GIF";
+  return "Test PNG";
 }
 
 function blit(backing: HTMLCanvasElement): void {
@@ -1414,13 +1422,13 @@ function connect(): void {
   next.addEventListener("open", () => {
     recordNetwork("note", "connected");
     const format = selectedFormat();
-    probeButton.textContent = format === "jpeg" ? "Test JPEG" : "Test PNG";
+    probeButton.textContent = probeLabel(format);
     const hello = resumeToken
       ? `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText} ${resumeToken}`
       : `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText}`;
     sendLine(hello);
     sendLine(`FEATURES ${clientLevel === 1 ? "scroll" : LEVEL2_FEATURES}`);
-    sendLine("FORMATS png jpeg");
+    sendLine("FORMATS png jpeg gif");
     sendLine(`PREFER format ${format}`);
     sendLine(`PREFER quality ${jpegQualityText}`);
     if (colorText) sendLine(`PREFER colors ${colorText}`);

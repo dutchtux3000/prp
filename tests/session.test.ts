@@ -11,7 +11,7 @@ import { PrpClient } from "./socket";
 let server: RunningServer;
 
 beforeAll(async () => {
-  server = await startServer({ port: 0, hostname: "127.0.0.1" });
+  server = await startServer({ port: 0, hostname: "127.0.0.1", loadDelayMs: 0 });
 });
 
 afterAll(async () => {
@@ -128,7 +128,7 @@ test("rejects an unsupported version and a format offer with nothing in common",
 
   const format = await openedClient();
   format.send("HELLO 1 320 240");
-  format.send("FORMATS gif");
+  format.send("FORMATS ab8");
   format.send("READY");
   await format.waitFor(() =>
     messages(format.events).some((message) => message.kind === "error" && message.text === "no common image format"),

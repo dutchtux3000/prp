@@ -394,7 +394,8 @@ followed by a binary test image. Used by the client to measure decode speed.
 
 Supported format tokens (non-exhaustive): `png`, `jpeg`, `gif`, `gip`, `abm`, `abm3`, `ab8`.
 
-- The server advertises the intersection of the client's `FORMATS` offer and the formats it implements, in the order `png`, `jpeg`. An omitted offer means `png`. If the intersection is empty, the server sends `ERROR no common image format` and closes the connection.
+- The server advertises the intersection of the client's `FORMATS` offer and the formats it implements, in the order `png`, `jpeg`, `gif`. An omitted offer means `png`. If the intersection is empty, the server sends `ERROR no common image format` and closes the connection.
+- `gif` is one still image. When `colors` is set, the frame uses that palette. When `colors` is omitted, the frame keeps every color if there are at most 256, and otherwise uses the 256-color palette.
 - `PREFER format` selects the frame format when that token was negotiated. Otherwise the server uses the first negotiated format. A value it does not implement is ignored.
 - `PREFER quality` is an integer from 1 to 100 and applies to `jpeg`. The default is 75. Any other value is ignored.
 - `PREFER colors` is `2`, `16`, `216`, or `256`. It limits the palette before encoding. Omitted means full color. Any other value is ignored.

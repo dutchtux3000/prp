@@ -8,7 +8,7 @@ import { PrpClient } from "./socket";
 let server: RunningServer;
 
 beforeAll(async () => {
-  server = await startServer({ port: 0, hostname: "127.0.0.1" });
+  server = await startServer({ port: 0, hostname: "127.0.0.1", loadDelayMs: 0 });
 });
 
 afterAll(async () => {
@@ -192,7 +192,7 @@ test("discards a session after QUIT", async () => {
 });
 
 test("expires a parked session", async () => {
-  const expiring = await startServer({ port: 0, hostname: "127.0.0.1", resumeTtlMs: 300 });
+  const expiring = await startServer({ port: 0, hostname: "127.0.0.1", resumeTtlMs: 300, loadDelayMs: 0 });
   try {
     const client = await openedClient(expiring.origin);
     await handshake(client);

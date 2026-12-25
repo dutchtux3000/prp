@@ -6,12 +6,14 @@ import { cancelUpload, uploadResponse, UploadRegistry } from "./uploads";
 import { fileResponse } from "./files";
 import { Outbound } from "./outbound";
 import { DEFAULT_RESUME_TTL_MS, ResumeRegistry } from "./resume";
+import { loadDelayMsFromEnv } from "./load-delay";
 import { assertPinnedRuntime } from "./runtime";
 import { PrpSession } from "./session";
 import clientCss from "../client/client.css" with { type: "text" };
 import clientHtml from "../client/index.html" with { type: "text" };
 import downloadPage from "./pages/download.html" with { type: "text" };
 import fixtureHtml from "./pages/fixture.html" with { type: "text" };
+import settleHtml from "./pages/settle.html" with { type: "text" };
 import formsHtml from "./pages/forms.html" with { type: "text" };
 import pointerHtml from "./pages/pointer.html" with { type: "text" };
 import testsHtml from "./pages/index.html" with { type: "text" };
@@ -29,6 +31,7 @@ export type ServerOptions = {
   hostname?: string;
   handshakeTimeoutMs?: number;
   resumeTtlMs?: number;
+  loadDelayMs?: number;
   pool?: BrowserPool;
 };
 
@@ -64,6 +67,7 @@ const pages: Record<string, string> = {
   "/tests/forms": formsHtml,
   "/tests/pointer": pointerHtml,
   "/tests/search": searchHtml,
+  "/tests/settle": settleHtml,
   "/tests/updates": updatesHtml,
   "/tests/upload": uploadHtml,
   "/tests/download": downloadPage,
@@ -89,6 +93,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const hostname = options.hostname ?? "127.0.0.1";
   const originHost = reachableHost(hostname);
   const handshakeTimeoutMs = options.handshakeTimeoutMs ?? 10_000;
+  const loadDelayMs = options.loadDelayMs ?? loadDelayMsFromEnv();
   const sessions = new Set<PrpSession>();
   const downloads = new DownloadRegistry();
   const uploads = new UploadRegistry();
@@ -175,6 +180,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           downloads,
           uploads,
           registry,
+          loadDelayMs,
           () => {
             sessions.delete(session);
           },

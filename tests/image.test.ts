@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { decode } from "jpeg-js";
 import { colorCount, ditherMode, encodeJpeg, jpegQuality, probeImage, transcodePng } from "../src/server/codec";
+import { decodeGif, encodeGif } from "../src/server/gif";
 import { reduceColors } from "../src/server/palette";
 import { decodePng, encodePng } from "../src/server/png";
 import { rgba } from "./png";
@@ -115,6 +116,71 @@ test("encodes jpeg and ignores preference values outside the rules", () => {
   expect(jpegQuality("101")).toBe(75);
   expect(jpegQuality("nope")).toBe(75);
   expect(jpegQuality("80")).toBe(80);
+});
+
+test("encodes a still gif and keeps exact colors under 256", () => {
+  const gif = encodeGif(solid(2, 2, [255, 0, 0, 255]), 2, 2, null, "n");
+  expect(String.fromCharCode(...gif.subarray(0, 6))).toBe("GIF89a");
+  const decoded = decodeGif(gif);
+  expect(decoded.width).toBe(2);
+  expect(decoded.height).toBe(2);
+  expect(rgba(decoded, 0, 0)).toEqual([255, 0, 0, 255]);
+  expect(rgba(decoded, 1, 1)).toEqual([255, 0, 0, 255]);
+
+  const mixed = new Uint8Array(4 * 4 * 4);
+  for (let index = 0; index < 16; index += 1) {
+    mixed[index * 4] = (index * 17) & 255;
+    mixed[index * 4 + 1] = (index * 29) & 255;
+    mixed[index * 4 + 2] = (index * 43) & 255;
+    mixed[index * 4 + 3] = 255;
+  }
+  const round = decodeGif(encodeGif(mixed, 4, 4, null, "n"));
+  expect([...round.data]).toEqual([...mixed]);
+
+  const wide = new Uint8Array(90 * 40 * 4);
+  for (let index = 0; index < 90 * 40; index += 1) {
+    const value = (index * 13) & 255;
+    wide[index * 4] = value;
+    wide[index * 4 + 1] = (value * 3) & 255;
+    wide[index * 4 + 2] = (value * 7) & 255;
+    wide[index * 4 + 3] = 255;
+  }
+  const exact = decodeGif(encodeGif(wide, 90, 40, null, "n"));
+  expect(exact.width).toBe(90);
+  expect(exact.height).toBe(40);
+  expect([...exact.data]).toEqual([...wide]);
+
+  const many = new Uint8Array(90 * 40 * 4);
+  for (let y = 0; y < 40; y += 1) {
+    for (let x = 0; x < 90; x += 1) {
+      const offset = (y * 90 + x) * 4;
+      many[offset] = x;
+      many[offset + 1] = y;
+      many[offset + 2] = (x + y) & 255;
+      many[offset + 3] = 255;
+    }
+  }
+  const crowded = decodeGif(encodeGif(many, 90, 40, null, "n"));
+  expect([...crowded.data]).toEqual([...reduceColors(many, 90, 40, 256, "n")]);
+
+  const mono = decodeGif(encodeGif(solid(3, 1, [10, 10, 10, 255]), 3, 1, 2, "n"));
+  expect(rgba(mono, 0, 0)).toEqual([0, 0, 0, 255]);
+
+  const transcoded = transcodePng(encodePng(2, 2, solid(2, 2, [255, 0, 0, 255])), {
+    format: "gif",
+    quality: 75,
+    colors: null,
+    dither: "n",
+  });
+  expect(transcoded.format).toBe("gif");
+  expect(rgba(decodeGif(transcoded.bytes), 0, 0)).toEqual([255, 0, 0, 255]);
+
+  const probe = probeImage("gif");
+  expect(probe.width).toBe(1);
+  expect(probe.height).toBe(1);
+  expect(String.fromCharCode(...probe.bytes.subarray(0, 6))).toBe("GIF89a");
+  expect(probe.bytes).toBe(probeImage("gif").bytes);
+  expect(rgba(decodeGif(probe.bytes), 0, 0)).toEqual([255, 0, 0, 255]);
   expect(colorCount(undefined)).toBeNull();
   expect(colorCount("3")).toBeNull();
   expect(colorCount("216")).toBe(216);

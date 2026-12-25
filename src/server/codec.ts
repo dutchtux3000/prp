@@ -1,10 +1,13 @@
 import { encode } from "jpeg-js";
+import { encodeGif } from "./gif";
 import type { ColorCount, Dither } from "./palette";
 import { reduceColors } from "./palette";
 import { decodePng, encodePng, pngSize } from "./png";
 import { testPng } from "./test-image";
 
-export type FrameFormat = "png" | "jpeg";
+export const IMPLEMENTED_FORMATS = ["png", "jpeg", "gif"] as const;
+
+export type FrameFormat = (typeof IMPLEMENTED_FORMATS)[number];
 
 export type FrameOptions = {
   format: FrameFormat;
@@ -14,6 +17,7 @@ export type FrameOptions = {
 };
 
 let jpegProbe: Uint8Array | null = null;
+let gifProbe: Uint8Array | null = null;
 
 export function jpegQuality(value: string | undefined): number {
   if (value === undefined || !/^[0-9]+$/.test(value)) return 75;
@@ -43,17 +47,33 @@ export function probeImage(format: FrameFormat): { bytes: Uint8Array; width: num
     const size = pngSize(bytes);
     return { bytes, width: size.width, height: size.height };
   }
+  if (format === "gif") {
+    if (!gifProbe) gifProbe = encodeGif(new Uint8Array([255, 0, 0, 255]), 1, 1, null, "n");
+    return { bytes: gifProbe, width: 1, height: 1 };
+  }
   if (!jpegProbe) jpegProbe = encodeJpeg(new Uint8Array([255, 0, 0, 255]), 1, 1, 90);
   return { bytes: jpegProbe, width: 1, height: 1 };
 }
 
-/** Keep an untouched PNG screenshot. Otherwise quantize, then encode PNG or JPEG. */
+export function isFrameFormat(value: string | undefined): value is FrameFormat {
+  return value === "png" || value === "jpeg" || value === "gif";
+}
+
+/** Keep an untouched PNG screenshot. Otherwise quantize, then encode PNG, JPEG, or GIF. */
 export function transcodePng(png: Uint8Array, options: FrameOptions): { format: FrameFormat; bytes: Uint8Array; width: number; height: number } {
   if (options.format === "png" && options.colors === null) {
     const size = pngSize(png);
     return { format: "png", bytes: png, width: size.width, height: size.height };
   }
   const image = decodePng(png);
+  if (options.format === "gif") {
+    return {
+      format: "gif",
+      bytes: encodeGif(image.data, image.width, image.height, options.colors, options.dither),
+      width: image.width,
+      height: image.height,
+    };
+  }
   const pixels = options.colors === null ? image.data : reduceColors(image.data, image.width, image.height, options.colors, options.dither);
   if (options.format === "jpeg") {
     return {

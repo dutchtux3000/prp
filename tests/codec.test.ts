@@ -3,13 +3,14 @@ import { decode } from "jpeg-js";
 import { chromium } from "playwright";
 import type { InboundEvent } from "../src/protocol/messages";
 import { startServer, type RunningServer } from "../src/server/serve";
+import { decodeGif } from "../src/server/gif";
 import { decodePng, rgba } from "./png";
 import { PrpClient } from "./socket";
 
 let server: RunningServer;
 
 beforeAll(async () => {
-  server = await startServer({ port: 0, hostname: "127.0.0.1" });
+  server = await startServer({ port: 0, hostname: "127.0.0.1", loadDelayMs: 0 });
 });
 
 afterAll(async () => {
@@ -119,6 +120,40 @@ test("negotiates jpeg and keeps the fixture red", async () => {
   client.close();
 }, 20_000);
 
+test("negotiates gif and keeps the fixture colors", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS gif", "PREFER format gif"]);
+  expect(messages(client.events).find((message) => message.kind === "formats")).toEqual({
+    kind: "formats",
+    formats: ["gif"],
+  });
+  const frame = await openFixture(client);
+  expect(frame.format).toBe("gif");
+  expect(frame.width).toBe(320);
+  expect(frame.height).toBe(240);
+  expect(String.fromCharCode(...frame.bytes.subarray(0, 6))).toBe("GIF89a");
+  const image = decodeGif(frame.bytes);
+  expect(rgba(image, 40, 40)).toEqual([255, 0, 0, 255]);
+  expect(rgba(image, 280, 40)).toEqual([0, 255, 0, 255]);
+  expect(rgba(image, 40, 200)).toEqual([0, 0, 255, 255]);
+  expect(rgba(image, 280, 200)).toEqual([255, 255, 0, 255]);
+
+  client.send("TEST gif");
+  await client.waitFor(() => client.events.some((event) => event.type === "test" && event.format === "gif"));
+  const probe = [...client.events].reverse().find((event) => event.type === "test");
+  if (probe?.type !== "test") throw new Error("missing gif probe");
+  expect(probe.width).toBe(1);
+  expect(probe.height).toBe(1);
+  expect(rgba(decodeGif(probe.bytes), 0, 0)).toEqual([255, 0, 0, 255]);
+
+  const before = client.events.length;
+  client.send("TEST png");
+  await client.waitFor(() =>
+    messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unsupported format"),
+  );
+  client.close();
+}, 20_000);
+
 test("uses jpeg alone when png is not offered", async () => {
   const client = await openedClient();
   await handshake(client, ["FORMATS jpeg"]);
@@ -218,6 +253,49 @@ test("switches the web client to jpeg and decodes it on the canvas", async () =>
     });
     await page.click("#probe");
     await page.waitForFunction(() => document.querySelector("#test")?.textContent?.startsWith("test jpeg ") === true);
+  } finally {
+    await browser.close();
+  }
+}, 20_000);
+
+test("switches the web client to gif and decodes it on the canvas", async () => {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 900, height: 800 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  try {
+    await page.goto(server.origin);
+    await page.waitForFunction(() => {
+      const go = document.querySelector("#go") as HTMLButtonElement | null;
+      return Boolean(go && !go.disabled && document.querySelector("#probe")?.textContent === "Test PNG");
+    });
+    await page.click("#settings-open");
+    await page.selectOption("#format", "gif");
+    await page.click("#settings-apply");
+    await page.waitForFunction(() => {
+      const go = document.querySelector("#go") as HTMLButtonElement | null;
+      const format = document.querySelector("#format") as HTMLSelectElement | null;
+      return Boolean(go && !go.disabled && document.querySelector("#probe")?.textContent === "Test GIF" && format?.value === "gif");
+    });
+    await page.fill("#url", "/tests/fixture");
+    await page.click("#go");
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;
+      if (!canvas || canvas.width !== 1024 || canvas.height !== 768) return false;
+      const pixel = canvas.getContext("2d")?.getImageData(40, 40, 1, 1).data;
+      const green = canvas.getContext("2d")?.getImageData(280, 40, 1, 1).data;
+      return Boolean(
+        pixel &&
+          green &&
+          pixel[0] === 255 &&
+          pixel[1] === 0 &&
+          pixel[2] === 0 &&
+          green[0] === 0 &&
+          green[1] === 255 &&
+          green[2] === 0,
+      );
+    });
+    await page.click("#probe");
+    await page.waitForFunction(() => document.querySelector("#test")?.textContent?.startsWith("test gif ") === true);
   } finally {
     await browser.close();
   }

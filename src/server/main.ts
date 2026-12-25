@@ -1,3 +1,4 @@
+import { loadDelayMsFromEnv } from "./load-delay";
 import { PINNED_BUN, PINNED_CHROMIUM, PINNED_FLASHWRIGHT } from "./runtime";
 import { startServer } from "./serve";
 
@@ -11,16 +12,17 @@ if (hostname.length === 0 || /[\s/]/.test(hostname)) {
   throw new Error("HOST must be a bind address");
 }
 
+const loadDelayMs = loadDelayMsFromEnv();
 let running;
 try {
-  running = await startServer({ port, hostname });
+  running = await startServer({ port, hostname, loadDelayMs });
 } catch (error) {
   const message = error instanceof Error ? error.message : "PRP server failed to start";
   console.error(message);
   process.exit(1);
 }
 console.info(
-  `PRP server ${running.origin} bun ${PINNED_BUN} flashwright ${PINNED_FLASHWRIGHT} chromium ${PINNED_CHROMIUM}`,
+  `PRP server ${running.origin} bun ${PINNED_BUN} flashwright ${PINNED_FLASHWRIGHT} chromium ${PINNED_CHROMIUM} load delay ${loadDelayMs}ms`,
 );
 
 let stopping = false;
