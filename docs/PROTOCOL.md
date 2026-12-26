@@ -38,7 +38,7 @@ PRP provides a remote-browser session in which:
 
 ### 3. Transport
 
-PRP uses a single WebSocket connection per session.
+PRP uses a single WebSocket connection per session. See section 22 for endpoint selection and section 26.1 for a first connection to the reference server.
 
 - Senders MUST send exactly one UTF-8 line per text message, terminated by LF (`\n`, 0x0A).
 - Receivers also accept CRLF, a single trailing CR, or no terminator for compatibility. After removing that optional ending, receivers MUST reject any remaining CR or LF. A message cannot contain multiple commands.
@@ -407,7 +407,7 @@ TEST format width height length
 
 followed by a binary test image. Used by the client to measure decode speed.
 
-Supported format tokens (non-exhaustive): `png`, `jpeg`, `gif`, `gip`, `abm`, `abm3`, `ab8`.
+The reference server implements `png`, `jpeg` and `gif`. The tokens `gip`, `abm`, `abm3` and `ab8` are examples of possible extensions. Only use formats returned in the server's `FORMATS` answer.
 
 - The server advertises the intersection of the client's `FORMATS` offer and the formats it implements, in the order `png`, `jpeg`, `gif`. An omitted offer means `png`. If the intersection is empty, the server sends `ERROR no common image format` and closes the connection.
 - `gif` is one still image. When `colors` is set, the frame uses that palette. When `colors` is omitted, the frame keeps every color if there are at most 256, and otherwise uses the 256-color palette.
@@ -566,6 +566,8 @@ ERROR [page_id] text
 
 ### 18. Example Session
 
+This abbreviated exchange omits the initial blank-page snapshot. The first block is the client offer, the second is the server answer, and the last two show a navigation and its illustrative response. Section 26 includes complete exchanges with message directions.
+
 ```
 HELLO 1 1024 768
 FEATURES scroll multipage search
@@ -575,25 +577,31 @@ PREFER colors 216
 PREFER quality 75
 PREFER updates off
 READY
+```
 
+```
 SESSION a1b2c3d4e5f6
 FEATURES scroll multipage search
 FORMATS png jpeg
 PAGE 0 about:blank
+```
 
-VIEW 0 1024 768
-NAV 0 https://example.com
+```
+NAV 0 https://example.com/
+```
 
-STATUS 0 1 https://example.com
+```
+STATUS 0 1 https://example.com/
 TITLE 0 Example Domain
+HISTORY 0 1 0
 SIZE 0 1024 2400 1
 FRAME 0 png 1024 768 58234
 <binary image>
 MAP 0 2
 AREA 0 0 150 80 120 30 a https://www.iana.org/domains/example
 AREA 0 1 10 10 40 20 button
-STATUS 0 0 https://example.com
 FOCUS 0 none
+STATUS 0 0 https://example.com/
 ```
 
 ### 19. Security Considerations
@@ -613,6 +621,328 @@ New features and `PREFER` keys MAY be added. Receivers MUST ignore unknown comma
 ### 21. Acknowledgements
 
 This protocol draws inspiration from the Web Rendering Proxy (WRP) and its dedicated clients, while providing a clean, extensible, multi-page design suitable for both modern and constrained clients.
+
+### 22. Connection and Endpoint Discovery
+
+For a first client, start with section 26.1. It needs a WebSocket library that distinguishes text from binary messages, a PNG decoder and a way to display a 320 × 240 image. No server source code is required. The fixture examples require a running reference server.
+
+PRP v1 defines no discovery exchange. Let the user supply a full WebSocket URL. If given the reference server's HTTP(S) origin, keep its host and port, change the scheme as shown below and use the path `/prp`.
+
+| Deployment | WebSocket endpoint | Origin for HTTP transfers |
+|---|---|---|
+| Local reference server | `ws://127.0.0.1:4173/prp` | `http://127.0.0.1:4173` |
+| Example TLS proxy | `wss://prp.example/prp` | `https://prp.example` |
+
+Loopback refers to the machine running the client. A client on another device needs a reachable server address. The reference server binds to `127.0.0.1` by default. A browser client should be served from the same origin as the endpoint to pass the upgrade checks in section 19. A separate source repository does not require a separate deployment origin.
+
+Open a standard WebSocket without a required subprotocol. Wait for the open event before sending `HELLO`. An HTTP upgrade failure occurs before PRP begins. Check the endpoint, TLS certificate and origin policy before retrying. An optional `GET /healthz` on the reference HTTP origin returns `{"ok":true}` when the browser pool is ready. This does not test the WebSocket upgrade.
+
+### 23. Reference Server Limits and Defaults
+
+These values describe the reference implementation. Other servers can have different operational limits. There is no limits query in v1. The rules in sections 3–20 still apply.
+
+| Setting | Reference behavior |
+|---|---|
+| Viewport in `HELLO` and `VIEW` | Width 1–1920 and height 1–1080, inclusive, in whole pixels. Both are required. The web client starts at 1024 × 768. |
+| Session zoom | Decimal greater than 0 and at most 4. Defaults to 1. On a new session an explicit `HELLO` scale takes precedence over `PREFER scale`. |
+| Open pages | Up to 8 simultaneously. A page id can exceed 7 after pages close. |
+| Handshake | 10 seconds by default to complete the offer. Send `READY` without waiting for `SESSION`. |
+| WebSocket idle timeout | 120 seconds. For long idle periods a client can send a PRP `PING` every 60 seconds and handle `PONG`. |
+| Incoming WebSocket payload | 1 MiB at the server. This limit does not bound image sizes received by the client. |
+| Incoming control line | 65,536 UTF-16 code units after UTF-8 decoding, including the line ending. The wire encoding is UTF-8. |
+| Document navigation | 15-second navigation timer, suspended during a pending Basic challenge. With updates off, allow an additional settling delay after document load (default 2 seconds). |
+| Resume | Retained for 60 seconds after an eligible disconnect. See section 6.5. |
+| Formats | `png`, `jpeg`, `gif` in server preference order. Omitting `FORMATS` offers only `png`. Default JPEG quality is 75. |
+| Updates | Off by default. `on` allows up to 4 per second per page. Explicit rates are 1–30. |
+| Transfers | Uploads up to 32 MiB. Download size is reported as `0` (unknown). Grants are single-use. |
+
+### 24. Client State Machine
+
+The states below are local implementation guidance. They add no wire tokens.
+
+| State | Event | Action and next state |
+|---|---|---|
+| Disconnected | User connects | Open the configured endpoint and enter Connecting. |
+| Connecting | Socket opens | Send the offer through `READY` and enter Handshaking. For resume, include the previous session id after an explicit scale and offer `resume` again. |
+| Handshaking | `SESSION`, `FEATURES`, `FORMATS` | Store the answer for this connection. Wait for the page announcement or page list. |
+| Handshaking | New `PAGE`, or complete resume `PAGES` batch | Enter Active. Initialize each page from its snapshot before enabling pointer input on it. |
+| Handshaking | Rejection and close | Return to Disconnected. On `ERROR resume failed`, discard the stale id. A fresh session requires another connection without that id. |
+| Active | `ERROR` | Report the failure for the indicated page or session. Keep reading while connected. An error need not close the socket. |
+| Active | Unexpected socket loss | Invalidate transfers and pending challenges. If eligible, reconnect within the retention window. Otherwise return to Disconnected. |
+| Active | User ends session | Send `QUIT`, forget the id and wait for closure. |
+| Any connected state | `SHUTDOWN` | Stop sending commands and return to Disconnected on close. On `SHUTDOWN resumed`, another socket owns the session. Do not reconnect automatically. |
+
+Send preferences during the handshake. The reference server ignores live `FEATURES`, `FORMATS` and `PREFER` lines after `READY`. To change the offer, reconnect using resume when available. Use `VIEW` for a live viewport or zoom change. Resume preserves the existing viewports and zoom. Rebuild the page list, negotiated capabilities and image buffers from the new connection. Avoid replaying clicks, typed text or uploads whose outcome is unknown.
+
+### 25. Client Implementation Guidelines
+
+#### 25.1. Receiving messages
+
+Use complete WebSocket messages, reassembling transport fragments if the library exposes them. Maintain one ordered receiver per socket.
+
+1. For a text message, apply section 3 and split only the fixed fields. Preserve the remaining text, including spaces, for fields such as titles, queries and realms. `TITLE 0` clears the title. A bare `FEATURES` means no negotiated features.
+2. On `FRAME` or `TEST`, save the header. The very next message must be binary with exactly the declared byte count. Check dimensions, lengths and local memory limits before allocating. Verify decoded dimensions against the header. A `TEST` image never replaces a page.
+3. On `MAP`, collect exactly the indicated number of `AREA` lines for that page, then replace its previous map. Zero clears it immediately. Level 1 can discard those lines. Apply the same counting rule to `PAGES` and `PAGE`. A standalone `PAGE` adds a page.
+4. Keep processing incoming messages while a command is pending. In particular, answer `AUTHREQ` before waiting for navigation to finish. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
+
+If a binary payload is missing, unexpected or the wrong length, discard the pending data. For an invalid image, out-of-bounds patch or interrupted batch, a safe recovery is to close and reconnect, using resume if available. Discard stale asynchronous decode results from the old connection. A `REFRESH` with `partial` can omit the image and cannot guarantee recovery of a lost baseline.
+
+#### 25.2. Rendering and input
+
+- Track each page by id, including its URL, title, history, viewport, focus, scroll target and last complete picture. Decode and apply images in receive order per page. A late decode must not overwrite a newer image.
+- A full frame replaces the picture. A patch at `(x, y)` replaces only that rectangle. Check that the entire rectangle fits before drawing. Continue updating background pages. Preserve the picture when a snapshot omits `FRAME`.
+- The reference snapshot order is `TITLE`, `HISTORY`, optional `SIZE`, image messages if any, `MAP` and its areas, `FOCUS`, then `STATUS` with loading 0. Keep reading after `FRAME`. Several commands have no snapshot or acknowledgement.
+- For a scaled display, subtract the displayed image's top-left position from the pointer position. Multiply each coordinate by the corresponding viewport dimension divided by the displayed image dimension and round down. Exclude letterboxing. Do not apply session zoom a second time.
+- `SCROLL` takes absolute offsets. The reference server clamps them to the document bounds. `SIZE` gives content dimensions and a scrollable flag, with no current offset. Track the last requested position locally.
+- Treat session ids and transfer URLs as secrets. Resolve relative transfers against the PRP HTTP(S) origin, independent of the page being viewed. Keep the socket open until the HTTP transfer finishes.
+
+### 26. Complete Protocol Examples
+
+`C` marks a client text message and `S` a server message. Remove the direction and following space and append one LF to each text line. Each `[binary N bytes]` represents one actual binary message. `H` marks a separate HTTP exchange. Never send these annotations as PRP text.
+
+The examples use the reference server at `127.0.0.1:4173`. Session ids, grant ids, image lengths and dirty rectangles are illustrative. Use the values received on your connection. The test pages and their colors are reference fixtures, independent of the wire protocol.
+
+#### 26.1. Level 1 from connection to keyboard input
+
+Open `ws://127.0.0.1:4173/prp`. Wait for the initial snapshot, navigate to the fixture and click its text field. After `FOCUS 0 1`, typing `ab` turns the upper-right green square black.
+
+```
+C HELLO 1 320 240 1
+C FEATURES scroll
+C FORMATS png
+C READY
+S SESSION bf18cb5f9b747af3f1b604dbf5706673
+S FEATURES scroll
+S FORMATS png
+S PAGE 0 about:blank
+S TITLE 0
+S HISTORY 0 0 0
+S SIZE 0 320 240 0
+S FRAME 0 png 320 240 2082
+S [binary 2082 bytes]
+S MAP 0 0
+S FOCUS 0 none
+S STATUS 0 0 about:blank
+C NAV 0 /tests/fixture
+S STATUS 0 1 http://127.0.0.1:4173/tests/fixture
+S TITLE 0 PRP Fixture
+S HISTORY 0 1 0
+S SIZE 0 320 400 1
+S FRAME 0 png 320 240 2947
+S [binary 2947 bytes]
+S MAP 0 2
+S AREA 0 0 90 88 140 28 button
+S AREA 0 1 90 120 140 24 text
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
+C CLICK 0 160 132
+S TITLE 0 PRP Fixture
+S HISTORY 0 1 0
+S SIZE 0 320 400 1
+S FRAME 0 png 320 240 3099
+S [binary 3099 bytes]
+S MAP 0 2
+S AREA 0 0 90 88 140 28 button
+S AREA 0 1 90 120 140 24 text
+S FOCUS 0 1
+S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
+C TYPE 0 ab
+S TITLE 0 PRP Fixture
+S HISTORY 0 1 0
+S SIZE 0 320 400 1
+S FRAME 0 png 320 240 3473
+S [binary 3473 bytes]
+S MAP 0 2
+S AREA 0 0 90 88 140 28 button
+S AREA 0 1 90 120 140 24 text
+S FOCUS 0 1
+S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
+C QUIT
+```
+
+#### 26.2. Level 2 with a partial update
+
+Open a fresh socket. The click presses Paint. Apply the 230 × 152 patch at (90, 88) over the existing picture. Pixel (280, 200) turns orange. For the next example, close this socket without sending `QUIT`.
+
+```
+C HELLO 1 320 240 1
+C FEATURES scroll multipage partial auth upload resume
+C FORMATS png
+C READY
+S SESSION a62090af6d8d666718f8a55684e2a1db
+S FEATURES scroll multipage partial upload auth resume
+S FORMATS png
+S PAGE 0 about:blank
+S TITLE 0
+S HISTORY 0 0 0
+S SIZE 0 320 240 0
+S FRAME 0 png 320 240 2082
+S [binary 2082 bytes]
+S MAP 0 0
+S FOCUS 0 none
+S STATUS 0 0 about:blank
+C NAV 0 /tests/fixture
+S STATUS 0 1 http://127.0.0.1:4173/tests/fixture
+S TITLE 0 PRP Fixture
+S HISTORY 0 1 0
+S SIZE 0 320 400 1
+S FRAME 0 png 320 240 2947
+S [binary 2947 bytes]
+S MAP 0 2
+S AREA 0 0 90 88 140 28 button
+S AREA 0 1 90 120 140 24 text
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
+C CLICK 0 160 102
+S TITLE 0 PRP Fixture
+S HISTORY 0 1 0
+S SIZE 0 320 400 1
+S FRAME 0 png 230 152 1218 90 88
+S [binary 1218 bytes]
+S MAP 0 2
+S AREA 0 0 90 88 140 28 button
+S AREA 0 1 90 120 140 24 text
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
+```
+
+#### 26.3. Resume and answer a Basic challenge
+
+Reconnect within 60 seconds. Use the id from section 26.2. The page list precedes a full snapshot of the retained page. The credentials below belong only to the reference test page. To test cancellation instead, send `AUTH 0 basic` with no value.
+
+```
+C HELLO 1 320 240 1 a62090af6d8d666718f8a55684e2a1db
+C FEATURES scroll multipage partial auth upload resume
+C FORMATS png
+C READY
+S SESSION a62090af6d8d666718f8a55684e2a1db
+S FEATURES scroll multipage partial upload auth resume
+S FORMATS png
+S PAGES 1
+S PAGE 0 http://127.0.0.1:4173/tests/fixture
+S TITLE 0 PRP Fixture
+S HISTORY 0 1 0
+S SIZE 0 320 400 1
+S FRAME 0 png 320 240 2957
+S [binary 2957 bytes]
+S MAP 0 2
+S AREA 0 0 90 88 140 28 button
+S AREA 0 1 90 120 140 24 text
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
+C NAV 0 /tests/auth
+S STATUS 0 1 http://127.0.0.1:4173/tests/auth
+S AUTHREQ 0 basic PRP Lab. User ada. Password secret prp
+C AUTH 0 basic ada:secret prp
+S TITLE 0 PRP Auth
+S HISTORY 0 1 0
+S SIZE 0 320 240 0
+S FRAME 0 png 320 240 5825
+S [binary 5825 bytes]
+S MAP 0 0
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/auth
+C QUIT
+```
+
+#### 26.4. Download and upload over HTTP
+
+Start a fresh session with the offer from section 26.2 and wait for the blank page snapshot. Use each grant URL exactly once. The `GET` returns ten bytes, the ASCII text `hello prp` followed by LF. Send those same ten bytes as the raw `POST` body with `Content-Type: text/plain` and `Content-Disposition: attachment; filename="hello.txt"`. The upload response has no body on success. HTTP completion and WebSocket snapshots can arrive in either order.
+
+```
+C NAV 0 /tests/download
+S STATUS 0 1 http://127.0.0.1:4173/tests/download
+S TITLE 0 Downloads
+S HISTORY 0 1 0
+S SIZE 0 320 240 0
+S FRAME 0 png 140 74 1080 10 10
+S [binary 1080 bytes]
+S MAP 0 2
+S AREA 0 0 10 10 140 32 a http://127.0.0.1:4173/files/hello.txt
+S AREA 0 1 10 52 140 32 a http://127.0.0.1:4173/files/slow/none
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/download
+C CLICK 0 80 26
+S DOWNLOAD 0 c0568a26afa92de3270e6bd43cdfad18 hello.txt 0 /transfers/download/c0568a26afa92de3270e6bd43cdfad18
+H GET /transfers/download/c0568a26afa92de3270e6bd43cdfad18
+H 200 "hello prp\n"
+S TITLE 0 Downloads
+S HISTORY 0 1 0
+S SIZE 0 320 240 0
+S MAP 0 2
+S AREA 0 0 10 10 140 32 a http://127.0.0.1:4173/files/hello.txt
+S AREA 0 1 10 52 140 32 a http://127.0.0.1:4173/files/slow/none
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/download
+C NAV 0 /tests/upload
+S STATUS 0 1 http://127.0.0.1:4173/tests/upload
+S TITLE 0 PRP Upload
+S HISTORY 0 1 0
+S SIZE 0 320 240 0
+S FRAME 0 png 275 84 2425 0 0
+S [binary 2425 bytes]
+S MAP 0 1
+S AREA 0 0 100 20 180 32 file
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/upload
+C CLICK 0 130 35
+S UPLOAD 0 78531c6fdb0cb9f270663bee2107c569 /transfers/upload/78531c6fdb0cb9f270663bee2107c569
+H POST /transfers/upload/78531c6fdb0cb9f270663bee2107c569
+H 204 ""
+S TITLE 0 PRP Upload
+S HISTORY 0 1 0
+S SIZE 0 320 240 0
+S FRAME 0 png 275 80 1976 0 0
+S [binary 1976 bytes]
+S MAP 0 1
+S AREA 0 0 100 20 180 32 file
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/upload
+S TITLE 0 PRP Upload
+S HISTORY 0 1 0
+S SIZE 0 320 240 0
+S MAP 0 1
+S AREA 0 0 100 20 180 32 file
+S FOCUS 0 none
+S STATUS 0 0 http://127.0.0.1:4173/tests/upload
+C QUIT
+```
+
+#### 26.5. Failed handshake
+
+This client offers only a format the reference server does not implement. The server closes after the error. To try PNG, open a fresh socket and repeat section 26.1 if the client can decode PNG.
+
+```
+C HELLO 1 320 240 1
+C FORMATS ab8
+C READY
+S ERROR no common image format
+```
+
+### 27. Client Conformance Checklist
+
+Use this checklist for interoperability testing. Record the server version, offer and negotiated answer. Mark optional features that the client does not implement as out of scope. Run the pixel checks with a 320 × 240 viewport, zoom 1, PNG and no palette reduction.
+
+#### 27.1. Level 1 and shared behavior
+
+- [ ] Send one LF-terminated line per text message. Handle a title containing spaces, an empty title and an unknown command without losing the next message.
+- [ ] Follow section 26.1 through navigation. Display the initial frame and then the fixture. Verify red at (40, 40), green at (280, 40), blue at (40, 200) and yellow at (280, 200) before typing.
+- [ ] Click the field, wait for focus and type `ab`. Check that (280, 40) turns black. Send `KEY 0 backspace` while focused. With focus `none`, avoid sending text.
+- [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta. Return to the top with `SCROLL 0 0 0`.
+- [ ] Send `VIEW 0 640 480 1` and verify the full frame dimensions. Navigate to `/tests`, then exercise `BACK 0`, `FORWARD 0`, `RELOAD 0` and `REFRESH 0`. Check the URL and history flags.
+- [ ] For each negotiated format, decode its 1 × 1 `TEST` response without changing the displayed page. Check download handling with the first transfer in section 26.4.
+- [ ] Simulate a truncated image and an unexpected binary message. Verify safe recovery. Exercise section 26.5, answer an incoming `PING` and end a live session with `QUIT`.
+
+#### 27.2. Level 2 additions
+
+- [ ] **Pointer and map** — Replace maps on receipt, clear them on `MAP 0 0` and verify a drag sends `DOWN`, `MOUSE`, `UP` without an extra `CLICK`.
+- [ ] **Multipage and popups** — With `multipage` and no `newpage`, open a page, list both ids, close one and verify the replacement list. Check the applicable popup rows in section 7 using `/tests/popup`.
+- [ ] **Partial images** — Run section 26.2. Verify unchanged pixels survive the patch. On an unchanged `REFRESH`, preserve the picture even without a frame.
+- [ ] **Search** — On `/tests/search`, send `SEARCH 0 alpha` and expect `MATCH 0 1 3`. Verify wraparound with `PREV 0`, then clear with `CLEAR 0`.
+- [ ] **Updates** — With `PREFER updates on`, activate the button on `/tests/updates`. Verify `CHANGED 0` precedes the spontaneous snapshot.
+- [ ] **Authentication** — Test success, wrong password and cancellation on `/tests/auth`. Check that the resulting page appears even with updates off.
+- [ ] **Transfers** — Verify section 26.4, cancellation by `DELETE` on a fresh upload grant and rejection of a reused grant.
+- [ ] **Resume** — Run section 26.3. Verify that retained pages keep their viewports and that an expired id produces `ERROR resume failed` followed by closure.
 
 ---
 
