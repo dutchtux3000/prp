@@ -19,10 +19,10 @@ export type FrameOptions = {
 let jpegProbe: Uint8Array | null = null;
 let gifProbe: Uint8Array | null = null;
 
-export function jpegQuality(value: string | undefined): number {
-  if (value === undefined || !/^[0-9]+$/.test(value)) return 75;
+export function jpegQuality(value: string | undefined, fallback = 75): number {
+  if (value === undefined || !/^[0-9]+$/.test(value)) return fallback;
   const quality = Number(value);
-  if (!Number.isInteger(quality) || quality < 1 || quality > 100) return 75;
+  if (!Number.isInteger(quality) || quality < 1 || quality > 100) return fallback;
   return quality;
 }
 

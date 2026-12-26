@@ -456,3 +456,19 @@ for (const policy of ["allow", "block"]) {
     }
   }, 20_000);
 }
+
+test("live popup policy controls subsequent NEWPAGE commands", async () => {
+  const client = await openedClient();
+  await handshake(client);
+  client.send("PREFER newpage block");
+  client.send("PREFER newpage invalid");
+  client.send("NEWPAGE");
+  client.send("LIST");
+  client.send("PREFER newpage allow");
+  client.send("NEWPAGE");
+  client.send("LIST");
+  const lists = () => messages(client.events).filter((message) => message.kind === "pages");
+  await client.waitFor(() => lists().length === 2);
+  expect(lists().map((list) => list.count)).toEqual([1, 2]);
+  client.close();
+}, 20_000);

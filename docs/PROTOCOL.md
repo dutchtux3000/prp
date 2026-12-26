@@ -134,17 +134,23 @@ Features are short tokens. Both sides advertise support; only the intersection i
 PREFER key value
 ```
 
-May be sent multiple times. Defined keys:
+Clients MAY send repeated `PREFER` lines during the handshake and after `READY` on the same connection.
 
 | Key       | Example values       | Meaning                                      |
 |-----------|----------------------|----------------------------------------------|
 | `format`  | `ab8`, `png`         | Preferred image format                       |
-| `colors`  | `2`, `16`, `216`, `256` | Palette size before encoding              |
+| `colors`  | `full`, `2`, `16`, `216`, `256` | Palette selection before encoding |
 | `quality` | `75`                 | JPEG quality (1–100)                         |
 | `dither`  | `d`, `n`, `p`        | Dither mode                                  |
-| `scale`   | `1.0`                | Default zoom                                 |
+| `scale`   | `1.0`                | Session zoom                                 |
 | `updates` | `off`, `on`, `2`     | Update push policy                           |
 | `newpage` | `allow`, `block`, `samepage` | New-tab/window policy               |
+
+After `READY`, the server MUST apply each valid preference in command order. Only the named setting changes. Unknown keys, invalid values, unnegotiated formats and preferences for unnegotiated features leave the current settings unchanged. No acknowledgement or second `READY` is required.
+
+- Picture changes apply to the next snapshot of each page. That snapshot MUST include a full frame even with `partial`. Send `REFRESH` to see the change immediately.
+- A change to `scale` sets session zoom as in `VIEW`, preserves viewport dimensions and sends a fresh full snapshot of each page.
+- `updates` controls subsequent spontaneous updates and `newpage` controls subsequent popups and explicit `NEWPAGE` commands (section 7). Neither triggers a snapshot.
 
 #### 6.5. Resume
 
@@ -250,7 +256,7 @@ PAGE page_id url
 - `CLOSE` of the only remaining page sends `ERROR page_id cannot close the last page`. After any other close, the server sends a `PAGES` snapshot of the pages that remain.
 - A `PAGE` line that is not part of a `PAGES` batch announces a new page. A `PAGES` batch replaces the page set. The batch is the reply to `LIST` or the notice that a page closed.
 - If the browser closes the last page, the server creates a replacement `about:blank` page and announces it with a spontaneous `PAGE` line.
-- Only negotiated `newpage` enables `PREFER newpage`. The policy defaults to `allow` when omitted or invalid.
+- Only negotiated `newpage` enables `PREFER newpage`. At handshake the policy defaults to `allow` when omitted or invalid.
 
 | `multipage` | `newpage` | Policy | Browser popup | Explicit `NEWPAGE` |
 |---|---|---|---|---|
@@ -380,7 +386,7 @@ Immediately followed by a binary WebSocket frame of exactly `length` bytes.
 - The server advertises `partial` only when the client offers it.
 - Without negotiated `partial`, `x y` is omitted and `width` and `height` are the full viewport image.
 - With negotiated `partial`, the first frame for a page is a full viewport image. `VIEW` starts again with a full viewport image. After that, a snapshot whose pixels changed in a smaller rectangle sends one `FRAME`. Its `width` and `height` are the rectangle, and its `x y` is the rectangle's top-left corner in the same pixel grid as the full frame. That grid is the viewport. Zoom changes how large the page is drawn inside the viewport and does not change the grid.
-- When `partial` is negotiated, a change that covers the whole viewport is a full frame, and a snapshot with no pixel change omits `FRAME`.
+- When `partial` is negotiated, a change that covers the whole viewport is a full frame, and a snapshot with no pixel change omits `FRAME` unless a full frame is required by section 6.4 or by `VIEW`.
 - The client draws a partial frame on top of the previous composite for that page and keeps the composite when it switches pages.
 
 ```
@@ -410,11 +416,11 @@ followed by a binary test image. Used by the client to measure decode speed.
 The reference server implements `png`, `jpeg` and `gif`. The tokens `gip`, `abm`, `abm3` and `ab8` are examples of possible extensions. Only use formats returned in the server's `FORMATS` answer.
 
 - The server advertises the intersection of the client's `FORMATS` offer and the formats it implements, in the order `png`, `jpeg`, `gif`. An omitted offer means `png`. If the intersection is empty, the server sends `ERROR no common image format` and closes the connection.
-- `gif` is one still image. When `colors` is set, the frame uses that palette. When `colors` is omitted, the frame keeps every color if there are at most 256, and otherwise uses the 256-color palette.
-- `PREFER format` selects the frame format when that token was negotiated. Otherwise the server uses the first negotiated format. A value it does not implement is ignored.
+- `gif` is one still image. With a numeric `colors` value, the frame uses that palette. With `full` or no palette preference, the frame keeps every color if there are at most 256, and otherwise uses the 256-color palette.
+- `PREFER format` selects the frame format when that token was negotiated. The initial default is the first negotiated format. An unnegotiated value after `READY` leaves the selected format unchanged.
 - `PREFER quality` is an integer from 1 to 100 and applies to `jpeg`. The default is 75. Any other value is ignored.
-- `PREFER colors` is `2`, `16`, `216`, or `256`. It limits the palette before encoding. Omitted means full color. Any other value is ignored.
-- `PREFER dither` is `n` (nearest, the default), `d` (Floyd–Steinberg, left to right), or `p` (4×4 ordered). It applies only when `colors` is set. Any other value is ignored.
+- A numeric `PREFER colors` value (`2`, `16`, `216`, or `256`) limits the palette before encoding. `PREFER colors full` removes the limit and is the default when omitted during the handshake. PNG preserves the original colors, JPEG still uses lossy compression, and GIF still supports at most 256 colors. Other values are ignored.
+- `PREFER dither` is `n` (nearest, the default), `d` (Floyd–Steinberg, left to right), or `p` (4×4 ordered). The server retains the selected mode while `colors` is `full` and applies it only with a numeric palette size. Any other value is ignored.
 - Palettes are fixed. `2` is black or white by rounded luminance `0.299 R + 0.587 G + 0.114 B`, with values below 128 mapping to black. `16` is red `{0, 85, 170, 255}` and green and blue `{0, 255}`. `216` is the web-safe cube `{0, 51, 102, 153, 204, 255}` on each channel. `256` is red and green `{0, 36, 73, 109, 146, 182, 219, 255}` and blue `{0, 85, 170, 255}`. Nearest color is per channel, except `2`, which uses luminance.
 - `TEST` returns a 1×1 image of a negotiated format. A format outside the negotiated set sends `ERROR unsupported format`.
 
@@ -472,7 +478,7 @@ Requires feature `updates`. The server advertises `updates` only when the client
 CHANGED page_id
 ```
 
-- `PREFER updates off` is the default. `on` allows at most 4 spontaneous updates per second on each page. An integer from 1 to 30 allows that many per second. Any other value is ignored and means off.
+- `PREFER updates off` is the default. `on` allows at most 4 spontaneous updates per second on each page. An integer from 1 to 30 allows that many per second. Invalid values are ignored.
 - A spontaneous update is a DOM change that happens outside a client command. The server sends `CHANGED page_id` and then a snapshot. Changes that happen while a command is running are part of that command's snapshot and do not send `CHANGED`.
 - Until feature `partial` is negotiated, these snapshots are full frames. When `partial` is negotiated, the frame in a snapshot follows the dirty-rectangle rules in section 11.
 - An unknown page id sends `ERROR unknown page`.
@@ -672,7 +678,7 @@ The states below are local implementation guidance. They add no wire tokens.
 | Active | User ends session | Send `QUIT`, forget the id and wait for closure. |
 | Any connected state | `SHUTDOWN` | Stop sending commands and return to Disconnected on close. On `SHUTDOWN resumed`, another socket owns the session. Do not reconnect automatically. |
 
-Send preferences during the handshake. The reference server ignores live `FEATURES`, `FORMATS` and `PREFER` lines after `READY`. To change the offer, reconnect using resume when available. Use `VIEW` for a live viewport or zoom change. Resume preserves the existing viewports and zoom. Rebuild the page list, negotiated capabilities and image buffers from the new connection. Avoid replaying clicks, typed text or uploads whose outcome is unknown.
+Use `PREFER` to change settings while connected (section 6.4). The server ignores `FEATURES` and `FORMATS` after `READY`. To change those offers, reconnect using resume when available. Use `VIEW` to resize a viewport or change zoom. Resume preserves the existing viewports and zoom. Rebuild the page list, negotiated capabilities and image buffers from the new connection. Avoid replaying clicks, typed text or uploads whose outcome is unknown.
 
 ### 25. Client Implementation Guidelines
 

@@ -313,7 +313,7 @@ test("switches the web client to gif and decodes it on the canvas", async () => 
   }
 }, 20_000);
 
-test("reduces the fixture to black and white from the settings dialog", async () => {
+test("switches from full color to black and white and back in Settings", async () => {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 900, height: 800 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
@@ -324,6 +324,8 @@ test("reduces the fixture to black and white from the settings dialog", async ()
       return Boolean(apply && !apply.disabled);
     });
     await page.click("#settings-open");
+    expect(await page.inputValue("#colors")).toBe("full");
+    expect(await page.isDisabled("#dither")).toBe(true);
     await page.selectOption("#colors", "2");
     await page.selectOption("#dither", "n");
     await page.click("#settings-apply");
@@ -349,6 +351,22 @@ test("reduces the fixture to black and white from the settings dialog", async ()
         green[2] === 255,
       );
     });
+    await page.click("#settings-open");
+    await page.selectOption("#dither", "p");
+    await page.selectOption("#colors", "full");
+    expect(await page.isDisabled("#dither")).toBe(true);
+    await page.click("#settings-apply");
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>("#screen");
+      const pixel = canvas?.getContext("2d")?.getImageData(40, 40, 1, 1).data;
+      return pixel && pixel[0] === 255 && pixel[1] === 0 && pixel[2] === 0;
+    });
+    expect(await page.locator('#network-log li[data-dir="out"] .body').allTextContents()).toContain(
+      "PREFER colors full",
+    );
+    await page.click("#settings-open");
+    await page.selectOption("#colors", "16");
+    expect(await page.inputValue("#dither")).toBe("p");
   } finally {
     await browser.close();
   }

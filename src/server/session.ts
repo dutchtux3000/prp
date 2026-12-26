@@ -125,9 +125,8 @@ export class PrpSession {
   private readonly baselines = new Map<number, { width: number; height: number; pixels: Uint8Array }>();
   // Only pages covered by the current queued operation should suppress CHANGED.
   private readonly busyPages = new Set<number>();
-  private readonly updateTimers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly updateScheduled = new Set<number>();
-  private readonly nextUpdateAt = new Map<number, number>();
+  private readonly updateTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private readonly lastUpdateAt = new Map<number, number>();
   private readonly finds = new Map<number, { query: string; index: number }>();
   private popupPolicy: PopupPolicy = "allow";
   private formats: FrameFormat[] = ["png"];
@@ -460,19 +459,66 @@ export class PrpSession {
     if (!this.closed) this.failHandshake("resume failed");
   }
 
+  private async applyPreference(key: string, value: string): Promise<void> {
+    if (key === "scale") {
+      const scale = parseDecimal(value);
+      const page = this.pages.values().next().value;
+      if (page && scale !== null && scale !== this.scale && !viewportError(page.width, page.height, scale)) {
+        await this.view(page, page.width, page.height, scale);
+      }
+      return;
+    }
+    if (key === "newpage") {
+      if (this.newpage && (value === "allow" || value === "block" || value === "samepage")) {
+        this.popupPolicy = value;
+      }
+      return;
+    }
+    if (key === "updates") {
+      const interval = updateIntervalMs(value);
+      if (!this.updates || interval === this.updateInterval || (interval === null && value !== "off")) return;
+      if (interval !== null) await this.remote?.ensureWatch();
+      this.remote?.setWatch(interval !== null);
+      this.updateInterval = interval;
+      // Recalculate pending deadlines at the new rate, or cancel them when disabled.
+      const pending = [...this.updateTimers.keys()];
+      this.clearUpdateTimers();
+      for (const id of pending) this.planUpdate(id);
+      return;
+    }
+    if (key === "format") {
+      if (!isFrameFormat(value) || !this.formats.includes(value) || value === this.frameFormat) return;
+      this.frameFormat = value;
+    } else if (key === "colors") {
+      const count = colorCount(value);
+      if ((count === null && value !== "full") || count === this.colorCount) return;
+      this.colorCount = count;
+    } else if (key === "quality") {
+      const quality = jpegQuality(value, this.jpegQuality);
+      if (quality === this.jpegQuality) return;
+      this.jpegQuality = quality;
+    } else if (key === "dither") {
+      if (value !== ditherMode(value) || value === this.dither) return;
+      this.dither = value;
+    } else {
+      return;
+    }
+    this.baselines.clear();
+  }
+
   private async dispatchLive(message: ClientMessage): Promise<void> {
     if (
       message.kind === "hello" ||
       message.kind === "ready" ||
       message.kind === "features" ||
-      message.kind === "formats" ||
-      message.kind === "prefer"
+      message.kind === "formats"
     ) {
       if (message.kind === "hello" || message.kind === "ready") {
         this.send(formatError("handshake is already complete"));
       }
       return;
     }
+    if (message.kind === "prefer") return this.applyPreference(message.key, message.value);
     if (message.kind === "list") {
       this.sendPageList();
       return;
@@ -1010,22 +1056,20 @@ export class PrpSession {
   }
 
   private planUpdate(pageId: number): void {
-    if (this.closed || this.updateInterval === null || this.updateScheduled.has(pageId) || !this.pages.has(pageId))
-      return;
-    this.updateScheduled.add(pageId);
-    const wait = Math.max(0, (this.nextUpdateAt.get(pageId) ?? 0) - Date.now());
+    if (this.closed || this.updateInterval === null || this.updateTimers.has(pageId) || !this.pages.has(pageId)) return;
+    const wait = Math.max(0, (this.lastUpdateAt.get(pageId) ?? 0) + this.updateInterval - Date.now());
     const timer = setTimeout(() => {
-      this.updateTimers.delete(timer);
       this.enqueue(async () => {
-        this.updateScheduled.delete(pageId);
+        if (this.updateTimers.get(pageId) !== timer) return;
+        this.updateTimers.delete(pageId);
         if (this.closed || this.updateInterval === null || !this.remote || !this.pages.has(pageId)) return;
         console.info(`prp changed ${pageId}`);
         this.send(formatChanged(pageId));
         await this.emitSnapshot(pageId);
-        this.nextUpdateAt.set(pageId, Date.now() + this.updateInterval);
+        this.lastUpdateAt.set(pageId, Date.now());
       });
     }, wait);
-    this.updateTimers.add(timer);
+    this.updateTimers.set(pageId, timer);
   }
 
   private failHandshake(text: string): void {
@@ -1036,7 +1080,11 @@ export class PrpSession {
   private stopTimers(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    for (const timer of this.updateTimers) clearTimeout(timer);
+    this.clearUpdateTimers();
+  }
+
+  private clearUpdateTimers(): void {
+    for (const timer of this.updateTimers.values()) clearTimeout(timer);
     this.updateTimers.clear();
   }
 

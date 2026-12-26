@@ -254,3 +254,61 @@ test("dithered patches composite to the same pixels as a full viewport", async (
     }
   }
 }, 20_000);
+
+test("live preferences change the next full frame and zoom without renegotiating", async () => {
+  const client = await openedClient();
+  client.send("HELLO 1 320 240 1");
+  client.send("FEATURES partial");
+  client.send("FORMATS png jpeg");
+  client.send("READY");
+  await client.waitFor(() => messages(client.events).some((message) => message.kind === "page"));
+  await openUpdates(client);
+  const start = client.events.length;
+  client.send("PREFER format jpeg");
+  client.send("PREFER format gif");
+  client.send("REFRESH 0");
+  client.send("PREFER quality 20");
+  client.send("PREFER quality 101");
+  client.send("REFRESH 0");
+  client.send("PREFER scale 2");
+  await client.waitFor(() => frames(client.events.slice(start)).length >= 3);
+  const pictures = frames(client.events.slice(start));
+  for (const frame of pictures) {
+    expect(frame).toMatchObject({ format: "jpeg", partial: false, width: 320, height: 240 });
+  }
+  expect(pictures[1]?.bytes).not.toEqual(pictures[0]?.bytes);
+  expect(pictures[2]?.bytes).not.toEqual(pictures[1]?.bytes);
+  client.close();
+}, 20_000);
+
+test("live palette and dither changes repaint a static page", async () => {
+  const client = await openedClient();
+  await handshake(client, "partial");
+  await openUpdates(client);
+  const start = client.events.length;
+  client.send("PREFER colors 2");
+  client.send("REFRESH 0");
+  client.send("PREFER dither p");
+  client.send("REFRESH 0");
+  await client.waitFor(() => frames(client.events.slice(start)).length >= 2);
+  const [nearest, ordered] = frames(client.events.slice(start));
+  if (!nearest || !ordered) throw new Error("missing palette frames");
+  expect(nearest.partial).toBe(false);
+  expect(ordered.partial).toBe(false);
+  expect(rgba(decodePng(nearest.bytes), 40, 40)).toEqual([0, 0, 0, 255]);
+  expect(ordered.bytes).not.toEqual(nearest.bytes);
+
+  const reset = client.events.length;
+  client.send("PREFER colors full");
+  client.send("REFRESH 0");
+  client.send("PREFER colors 2");
+  client.send("PREFER colors invalid");
+  client.send("REFRESH 0");
+  await client.waitFor(() => frames(client.events.slice(reset)).length >= 2);
+  const [full, restored] = frames(client.events.slice(reset));
+  if (!full || !restored) throw new Error("missing reset frames");
+  expect(full.partial).toBe(false);
+  expect(rgba(decodePng(full.bytes), 40, 40)).toEqual([255, 0, 0, 255]);
+  expect(restored.bytes).toEqual(ordered.bytes);
+  client.close();
+}, 20_000);

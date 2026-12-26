@@ -246,3 +246,19 @@ test("keeps a delayed edit on page 0 while page 1 waits for authentication", asy
     client.close();
   }
 }, 20_000);
+
+test("enables and disables updates on an already loaded document", async () => {
+  const client = await openedClient();
+  await handshake(client);
+  await openUpdates(client, "/tests/updates?tick=1");
+  client.send("PREFER updates on");
+  client.send("PREFER updates 31");
+  await client.waitFor(() => messages(client.events).some((message) => message.kind === "changed"));
+  client.send("PREFER updates off");
+  client.send("LIST");
+  await client.waitFor(() => messages(client.events).some((message) => message.kind === "pages"));
+  const start = client.events.length;
+  await Bun.sleep(600);
+  expect(messages(client.events.slice(start)).some((message) => message.kind === "changed")).toBe(false);
+  client.close();
+}, 20_000);

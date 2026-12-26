@@ -14,7 +14,7 @@ let pictureFormat: PictureFormat = "png";
 const formats = new Set<string>();
 const features = new Set<string>();
 let jpegQualityText = "90";
-let colorText = "";
+let colorText = "full";
 let ditherText = "n";
 let updatesText = "off";
 let popupText = "allow";
@@ -848,7 +848,7 @@ function renderMapOverlay(page: PageView | null): void {
 }
 
 function syncDither(): void {
-  ditherSelect.disabled = !ready || colorsSelect.value === "";
+  ditherSelect.disabled = !ready || colorsSelect.value === "full";
 }
 
 function formLevel(): 1 | 2 {
@@ -924,7 +924,7 @@ function settingsProblem(): string {
   const quality = qualityInput.value.trim();
   if (!/^(?:[1-9]\d?|100)$/.test(quality)) return "quality is out of range";
   const colors = colorsSelect.value;
-  if (colors !== "" && colors !== "2" && colors !== "16" && colors !== "216" && colors !== "256")
+  if (colors !== "full" && colors !== "2" && colors !== "16" && colors !== "216" && colors !== "256")
     return "colors are out of range";
   const updates = updatesSelect.value;
   if (updates !== "off" && updates !== "on" && !/^(?:[1-9]|[12]\d|30)$/.test(updates))
@@ -1462,7 +1462,7 @@ function connect(): void {
     sendLine(`FORMATS ${FORMATS.join(" ")}`);
     sendLine(`PREFER format ${pictureFormat}`);
     sendLine(`PREFER quality ${jpegQualityText}`);
-    if (colorText) sendLine(`PREFER colors ${colorText}`);
+    sendLine(`PREFER colors ${colorText}`);
     sendLine(`PREFER dither ${ditherText}`);
     sendLine(`PREFER scale ${viewScaleText}`);
     if (clientLevel === 2) {
