@@ -116,7 +116,11 @@ test("the web client drags, double-clicks, and sends a modified key", async () =
     await page.keyboard.up("Shift");
     await page.waitForFunction(() => {
       const title = document.querySelector("#title")?.textContent ?? "";
-      return title.includes("mousedown:0:1:shift") && title.includes("mouseup:0:1:shift") && title.includes("mousemove:0:0:shift");
+      return (
+        title.includes("mousedown:0:1:shift") &&
+        title.includes("mouseup:0:1:shift") &&
+        title.includes("mousemove:0:0:shift")
+      );
     });
     // The status title grows and pushes the canvas down, so the box is read again.
     const nextBox = await page.locator("#screen").boundingBox();

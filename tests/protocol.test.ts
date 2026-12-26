@@ -1,13 +1,7 @@
 import { readWireLine } from "../src/protocol/line";
 import { expect, test } from "bun:test";
 import { InboundAssembler } from "../src/protocol/assemble";
-import {
-  formatAuthReq,
-  formatDownload,
-  formatError,
-  formatFrame,
-  formatTitle,
-} from "../src/protocol/format";
+import { formatAuthReq, formatDownload, formatError, formatFrame, formatTitle } from "../src/protocol/format";
 import { parseClientLine, parseServerLine } from "../src/protocol/parse";
 import { decodePng, rgba } from "./png";
 import { testPng } from "../src/server/test-image";
@@ -253,9 +247,7 @@ test("pairs a frame with its binary payload and rejects a short payload", () => 
 test("collects a map and reports a short batch", () => {
   const assembler = new InboundAssembler();
   expect(assembler.pushText("MAP 0 2\n")).toEqual([]);
-  expect(
-    assembler.pushText("AREA 0 0 150 80 120 30 a https://www.iana.org/domains/example\n"),
-  ).toEqual([]);
+  expect(assembler.pushText("AREA 0 0 150 80 120 30 a https://www.iana.org/domains/example\n")).toEqual([]);
   const done = assembler.pushText("AREA 0 1 10 10 40 20 button\n");
   expect(done).toEqual([
     {

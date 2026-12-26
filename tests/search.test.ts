@@ -142,7 +142,9 @@ test("finds text, wraps, and scrolls the match into view", async () => {
   const before = client.events.length;
   client.send("SEARCH 4 missing");
   await client.waitFor(() =>
-    messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unknown page"),
+    messages(client.events.slice(before)).some(
+      (message) => message.kind === "error" && message.text === "unknown page",
+    ),
   );
   client.close();
 }, 20_000);
@@ -156,7 +158,9 @@ test("searches from the web client and shows the match count", async () => {
     await page.waitForFunction(() => {
       const query = document.querySelector("#query") as HTMLInputElement | null;
       const go = document.querySelector("#go") as HTMLButtonElement | null;
-      return Boolean(query && !query.disabled && go && !go.disabled && document.querySelector("#status")?.textContent === "ready");
+      return Boolean(
+        query && !query.disabled && go && !go.disabled && document.querySelector("#status")?.textContent === "ready",
+      );
     });
     await page.fill("#url", "/tests/search");
     await page.click("#go");

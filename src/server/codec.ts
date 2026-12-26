@@ -60,7 +60,10 @@ export function isFrameFormat(value: string | undefined): value is FrameFormat {
 }
 
 /** Keep an untouched PNG screenshot. Otherwise quantize, then encode PNG, JPEG, or GIF. */
-export function transcodePng(png: Uint8Array, options: FrameOptions): { format: FrameFormat; bytes: Uint8Array; width: number; height: number } {
+export function transcodePng(
+  png: Uint8Array,
+  options: FrameOptions,
+): { format: FrameFormat; bytes: Uint8Array; width: number; height: number } {
   if (options.format === "png" && options.colors === null) {
     const size = pngSize(png);
     return { format: "png", bytes: png, width: size.width, height: size.height };

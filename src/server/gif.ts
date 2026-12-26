@@ -85,7 +85,13 @@ export function decodeGif(bytes: Uint8Array): { width: number; height: number; d
   return { width: imageWidth, height: imageHeight, data };
 }
 
-export function gifPixels(rgba: Uint8Array, width: number, height: number, colors: ColorCount | null, dither: Dither): Uint8Array {
+export function gifPixels(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  colors: ColorCount | null,
+  dither: Dither,
+): Uint8Array {
   if (colors !== null) return reduceColors(rgba, width, height, colors, dither);
   if (uniqueColors(rgba) <= 256) return rgba;
   return reduceColors(rgba, width, height, 256, "n");

@@ -79,7 +79,9 @@ test("a scroll-only session ignores update and popup preferences", async () => {
   expect(during.some((message) => message.kind === "changed")).toBe(false);
   client.send("NEWPAGE");
   await client.waitFor(() =>
-    messages(client.events).some((message) => message.kind === "error" && message.text === "multipage is not negotiated"),
+    messages(client.events).some(
+      (message) => message.kind === "error" && message.text === "multipage is not negotiated",
+    ),
   );
   client.send("SEARCH 0 alpha");
   await client.waitFor(() =>
@@ -130,17 +132,26 @@ test("the web client switches level and the server follows that level", async ()
     await page.click("#settings-apply");
     await page.waitForFunction(() => {
       const go = document.querySelector("#go") as HTMLButtonElement | null;
-      const lines = [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].map((node) => node.textContent);
-      return Boolean(go && !go.disabled && document.querySelector("#status")?.textContent === "ready" && lines.includes("FEATURES scroll"));
+      const lines = [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].map(
+        (node) => node.textContent,
+      );
+      return Boolean(
+        go &&
+        !go.disabled &&
+        document.querySelector("#status")?.textContent === "ready" &&
+        lines.includes("FEATURES scroll"),
+      );
     });
     const level1Lines = await page.locator('#network-log li[data-dir="out"] .body').allTextContents();
     expect(level1Lines).toContain("FEATURES scroll");
     expect(level1Lines).toContain("HELLO 1 320 240 1");
     expect(level1Lines).toContain("PREFER colors 2");
     expect(level1Lines).toContain("PREFER scale 1");
-    expect(level1Lines.some((line) => line.includes("multipage") || line.startsWith("PREFER updates") || line.startsWith("PREFER newpage"))).toBe(
-      false,
-    );
+    expect(
+      level1Lines.some(
+        (line) => line.includes("multipage") || line.startsWith("PREFER updates") || line.startsWith("PREFER newpage"),
+      ),
+    ).toBe(false);
     expect(await page.locator("#find").isHidden()).toBe(true);
     expect(await page.locator("#pages").isHidden()).toBe(true);
     expect(await page.locator("#refresh").isHidden()).toBe(false);
@@ -148,7 +159,9 @@ test("the web client switches level and the server follows that level", async ()
     expect(await page.locator("#reconnect").isHidden()).toBe(true);
     await page.click("#refresh");
     await page.waitForFunction(() =>
-      [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some((node) => node.textContent === "REFRESH 0"),
+      [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some(
+        (node) => node.textContent === "REFRESH 0",
+      ),
     );
     await page.fill("#url", "/tests/fixture");
     await page.click("#go");
@@ -160,13 +173,13 @@ test("the web client switches level and the server follows that level", async ()
       const green = canvas.getContext("2d")?.getImageData(280, 40, 1, 1).data;
       return Boolean(
         pixel &&
-          green &&
-          pixel[0] === 0 &&
-          pixel[1] === 0 &&
-          pixel[2] === 0 &&
-          green[0] === 255 &&
-          green[1] === 255 &&
-          green[2] === 255,
+        green &&
+        pixel[0] === 0 &&
+        pixel[1] === 0 &&
+        pixel[2] === 0 &&
+        green[0] === 255 &&
+        green[1] === 255 &&
+        green[2] === 255,
       );
     });
     await page.evaluate(() => {
@@ -179,10 +192,14 @@ test("the web client switches level and the server follows that level", async ()
     if (!canvasBox) throw new Error("missing canvas");
     await page.mouse.click(canvasBox.x + 20, canvasBox.y + 20);
     await page.waitForFunction(() =>
-      [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some((node) => node.textContent?.startsWith("CLICK 0 ")),
+      [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some((node) =>
+        node.textContent?.startsWith("CLICK 0 "),
+      ),
     );
     const clickLines = await page.locator('#network-log li[data-dir="out"] .body').allTextContents();
-    expect(clickLines.some((line) => line.startsWith("DOWN ") || line.startsWith("MOUSE ") || line.startsWith("UP "))).toBe(false);
+    expect(
+      clickLines.some((line) => line.startsWith("DOWN ") || line.startsWith("MOUSE ") || line.startsWith("UP ")),
+    ).toBe(false);
     await page.waitForFunction(() => {
       const bar = document.querySelector("#scroll-y") as HTMLElement | null;
       return Boolean(bar && !bar.hidden);
@@ -190,7 +207,9 @@ test("the web client switches level and the server follows that level", async ()
     await page.click("#status");
     await page.keyboard.press("PageDown");
     await page.waitForFunction(() =>
-      [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some((node) => node.textContent === "SCROLL 0 0 160"),
+      [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some(
+        (node) => node.textContent === "SCROLL 0 0 160",
+      ),
     );
     await page.click("#settings-open");
     await page.selectOption("#level", "2");
@@ -203,12 +222,14 @@ test("the web client switches level and the server follows that level", async ()
     await page.click("#settings-apply");
     await page.waitForFunction(() => {
       const go = document.querySelector("#go") as HTMLButtonElement | null;
-      const lines = [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].map((node) => node.textContent);
+      const lines = [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].map(
+        (node) => node.textContent,
+      );
       return Boolean(
         go &&
-          !go.disabled &&
-          document.querySelector("#status")?.textContent === "ready" &&
-          lines.includes("FEATURES scroll multipage newpage search updates partial upload auth resume"),
+        !go.disabled &&
+        document.querySelector("#status")?.textContent === "ready" &&
+        lines.includes("FEATURES scroll multipage newpage search updates partial upload auth resume"),
       );
     });
     const level2Lines = await page.locator('#network-log li[data-dir="out"] .body').allTextContents();

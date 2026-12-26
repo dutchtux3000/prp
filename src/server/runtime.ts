@@ -9,8 +9,6 @@ export function assertPinnedRuntime(): void {
     throw new Error(`Bun ${Bun.version} is not the pinned ${PINNED_BUN}`);
   }
   if (playwrightPackage.version !== PINNED_FLASHWRIGHT) {
-    throw new Error(
-      `Flashwright ${playwrightPackage.version ?? "unknown"} is not the pinned ${PINNED_FLASHWRIGHT}`,
-    );
+    throw new Error(`Flashwright ${playwrightPackage.version ?? "unknown"} is not the pinned ${PINNED_FLASHWRIGHT}`);
   }
 }

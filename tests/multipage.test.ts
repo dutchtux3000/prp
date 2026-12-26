@@ -49,7 +49,9 @@ function latestAreas(events: InboundEvent[], pageId: number) {
 }
 
 async function clickArea(client: PrpClient, pageId: number, suffix: string): Promise<void> {
-  await client.waitFor(() => latestAreas(client.events, pageId).some((area) => area.href?.endsWith(suffix) || area.type === suffix));
+  await client.waitFor(() =>
+    latestAreas(client.events, pageId).some((area) => area.href?.endsWith(suffix) || area.type === suffix),
+  );
   const area = latestAreas(client.events, pageId).find((item) =>
     suffix.startsWith("/") ? item.href?.endsWith(suffix) : item.type === suffix,
   );
@@ -71,12 +73,18 @@ test("opens, paints, resizes, and closes a second page", async () => {
     await client.waitFor(() => pageFrames(client.events, 0).length > 0);
     const firstFrames = pageFrames(client.events, 0).length;
     client.send("NEWPAGE");
-    await client.waitFor(() => messages(client.events).some((message) => message.kind === "page" && message.pageId === 1));
+    await client.waitFor(() =>
+      messages(client.events).some((message) => message.kind === "page" && message.pageId === 1),
+    );
     await client.waitFor(() => pageFrames(client.events, 1).length > 0);
     client.send("NAV 1 /tests/fixture");
     await client.waitFor(() => {
       const frame = pageFrames(client.events, 1).at(-1);
-      return frame?.type === "frame" && rgba(decodePng(frame.bytes), 40, 40)[0] === 255 && rgba(decodePng(frame.bytes), 40, 40)[1] === 0;
+      return (
+        frame?.type === "frame" &&
+        rgba(decodePng(frame.bytes), 40, 40)[0] === 255 &&
+        rgba(decodePng(frame.bytes), 40, 40)[1] === 0
+      );
     });
     const blank = pageFrames(client.events, 0).at(-1);
     if (blank?.type !== "frame") throw new Error("missing first page frame");
@@ -90,7 +98,9 @@ test("opens, paints, resizes, and closes a second page", async () => {
       const image = decodePng(frame.bytes);
       const grown = rgba(image, 100, 40);
       const moved = rgba(image, 280, 40);
-      return grown[0] === 255 && grown[1] === 0 && grown[2] === 0 && moved[0] === 255 && moved[1] === 255 && moved[2] === 255;
+      return (
+        grown[0] === 255 && grown[1] === 0 && grown[2] === 0 && moved[0] === 255 && moved[1] === 255 && moved[2] === 255
+      );
     });
 
     client.send("VIEW 1 200 100");
@@ -109,16 +119,24 @@ test("opens, paints, resizes, and closes a second page", async () => {
     const batch = messages(client.events.slice(listed));
     expect(batch.find((message) => message.kind === "pages")).toEqual({ kind: "pages", count: 2 });
     expect(
-      batch.filter((message) => message.kind === "page").map((message) => (message.kind === "page" ? message.pageId : -1)),
+      batch
+        .filter((message) => message.kind === "page")
+        .map((message) => (message.kind === "page" ? message.pageId : -1)),
     ).toEqual([0, 1]);
 
     client.send("CLOSE 1");
-    await client.waitFor(() => messages(client.events.slice(listed)).some((message) => message.kind === "pages" && message.count === 1));
+    await client.waitFor(() =>
+      messages(client.events.slice(listed)).some((message) => message.kind === "pages" && message.count === 1),
+    );
     client.send("NAV 1 /tests/fixture");
-    await client.waitFor(() => messages(client.events).some((message) => message.kind === "error" && message.text === "unknown page"));
+    await client.waitFor(() =>
+      messages(client.events).some((message) => message.kind === "error" && message.text === "unknown page"),
+    );
     client.send("CLOSE 0");
     await client.waitFor(() =>
-      messages(client.events).some((message) => message.kind === "error" && message.text === "cannot close the last page"),
+      messages(client.events).some(
+        (message) => message.kind === "error" && message.text === "cannot close the last page",
+      ),
     );
 
     const scaled = pageFrames(client.events, 0).length;
@@ -206,7 +224,10 @@ test("follows a popup in the opener when newpage is samepage", async () => {
     await client.waitFor(() =>
       messages(client.events).some(
         (message) =>
-          message.kind === "status" && message.pageId === 0 && message.loading === 0 && message.url.endsWith("/tests/popup-child"),
+          message.kind === "status" &&
+          message.pageId === 0 &&
+          message.loading === 0 &&
+          message.url.endsWith("/tests/popup-child"),
       ),
     );
     const listed = client.events.length;
@@ -241,7 +262,9 @@ test("opens an explicit page without newpage and drops browser popups", async ()
       count: 1,
     });
     client.send("NEWPAGE");
-    await client.waitFor(() => messages(client.events).some((message) => message.kind === "page" && message.pageId === 1));
+    await client.waitFor(() =>
+      messages(client.events).some((message) => message.kind === "page" && message.pageId === 1),
+    );
   } finally {
     client.close();
   }
@@ -259,8 +282,12 @@ test("adopts a browser popup and reports its close", async () => {
       ),
     );
     await clickArea(client, 1, "button");
-    await client.waitFor(() => messages(client.events).some((message) => message.kind === "pages" && message.count === 1));
-    const pages = messages(client.events).filter((message) => message.kind === "pages").at(-1);
+    await client.waitFor(() =>
+      messages(client.events).some((message) => message.kind === "pages" && message.count === 1),
+    );
+    const pages = messages(client.events)
+      .filter((message) => message.kind === "pages")
+      .at(-1);
     expect(pages).toEqual({ kind: "pages", count: 1 });
   } finally {
     client.close();
@@ -350,8 +377,10 @@ test("validates pipelined page commands in wire order", async () => {
     client.send("LIST");
     await client.waitFor(() => messages(client.events).filter((m) => m.kind === "pages").length === 2);
     const replies = messages(client.events);
-    expect(replies.some((m) => m.kind === "status" && m.pageId === 1 && !m.loading && m.url.endsWith("/tests/search"))).toBe(true);
-    expect(replies.flatMap((m) => m.kind === "error" ? [m.text] : [])).toEqual([
+    expect(
+      replies.some((m) => m.kind === "status" && m.pageId === 1 && !m.loading && m.url.endsWith("/tests/search")),
+    ).toBe(true);
+    expect(replies.flatMap((m) => (m.kind === "error" ? [m.text] : []))).toEqual([
       "cannot close the last page",
       "unknown page",
     ]);
@@ -366,8 +395,9 @@ test("samepage follows browser links without requiring multipage", async () => {
     await handshake(client, "scroll newpage", "samepage");
     client.send("NAV 0 /tests/popup");
     await clickArea(client, 0, "/tests/popup-child");
-    await client.waitFor(() => messages(client.events).some((m) =>
-      m.kind === "status" && !m.loading && m.url.endsWith("/tests/popup-child")));
+    await client.waitFor(() =>
+      messages(client.events).some((m) => m.kind === "status" && !m.loading && m.url.endsWith("/tests/popup-child")),
+    );
     expect(messages(client.events).filter((m) => m.kind === "page")).toHaveLength(1);
   } finally {
     client.close();
@@ -392,10 +422,13 @@ test("samepage uses the actual opener even at the eight-page limit", async () =>
       client.send("READY");
       client.send("NAV 7 /tests/popup");
       await clickArea(client, 7, "/tests/popup-child");
-      await client.waitFor(() => messages(client.events).some((m) =>
-        m.kind === "status" && !m.loading && m.url.endsWith("/tests/popup-child")));
+      await client.waitFor(() =>
+        messages(client.events).some((m) => m.kind === "status" && !m.loading && m.url.endsWith("/tests/popup-child")),
+      );
       expect(messages(client.events).filter((m) => m.kind === "page")).toHaveLength(8);
-      expect(messages(client.events).find((m) => m.kind === "status" && m.url.endsWith("/tests/popup-child"))).toMatchObject({ pageId: 7 });
+      expect(
+        messages(client.events).find((m) => m.kind === "status" && m.url.endsWith("/tests/popup-child")),
+      ).toMatchObject({ pageId: 7 });
     } finally {
       client.close();
     }

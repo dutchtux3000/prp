@@ -43,16 +43,8 @@ function chromeUserAgentMetadata(version: string) {
   const major = version.split(".")[0] || version;
   const platform = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
   return {
-    brands: [
-      { brand: "Google Chrome", version: major },
-      CHROME_GREASE,
-      { brand: "Chromium", version: major },
-    ],
-    fullVersionList: [
-      { brand: "Google Chrome", version },
-      CHROME_GREASE_FULL,
-      { brand: "Chromium", version },
-    ],
+    brands: [{ brand: "Google Chrome", version: major }, CHROME_GREASE, { brand: "Chromium", version: major }],
+    fullVersionList: [{ brand: "Google Chrome", version }, CHROME_GREASE_FULL, { brand: "Chromium", version }],
     fullVersion: version,
     platform,
     platformVersion: "",
@@ -138,13 +130,17 @@ async function watchPageChanges(context: BrowserContext, report: (page: Page) =>
   };
   await context.addInitScript(install);
   // A resumed context can already have loaded documents in every tab.
-  await Promise.all(context.pages().flatMap((page) => page.frames().map(async (frame) => {
-    try {
-      await frame.evaluate(install);
-    } catch (error) {
-      if (!frame.isDetached() && !page.isClosed()) throw error;
-    }
-  })));
+  await Promise.all(
+    context.pages().flatMap((page) =>
+      page.frames().map(async (frame) => {
+        try {
+          await frame.evaluate(install);
+        } catch (error) {
+          if (!frame.isDetached() && !page.isClosed()) throw error;
+        }
+      }),
+    ),
+  );
 }
 
 export type MappedArea = {
@@ -747,11 +743,13 @@ export class RemoteSession {
           body: "",
         });
       };
-      this.noteRoute(handle().catch(async () => {
-        attempts.delete(requestId);
-        retries.delete(requestId);
-        await client.send("Fetch.failRequest", { requestId, errorReason: "Failed" }).catch(() => {});
-      }));
+      this.noteRoute(
+        handle().catch(async () => {
+          attempts.delete(requestId);
+          retries.delete(requestId);
+          await client.send("Fetch.failRequest", { requestId, errorReason: "Failed" }).catch(() => {});
+        }),
+      );
     });
     await client.send("Fetch.enable", {
       patterns: [

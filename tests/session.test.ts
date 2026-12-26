@@ -196,7 +196,9 @@ test("renders the fixture, scrolls the marker into view, and accepts input", asy
 
   client.send("CLICK 0 160 132 1");
   await client.waitFor(() => {
-    const focus = [...client.events].reverse().find((event) => event.type === "message" && event.message.kind === "focus");
+    const focus = [...client.events]
+      .reverse()
+      .find((event) => event.type === "message" && event.message.kind === "focus");
     return focus?.type === "message" && focus.message.kind === "focus" && focus.message.areaId !== "none";
   });
   const framesBeforeType = client.events.filter((event) => event.type === "frame").length;
@@ -238,7 +240,9 @@ test("renders the fixture, scrolls the marker into view, and accepts input", asy
 
   client.send("NAV 0 file:///etc/passwd");
   await client.waitFor(() =>
-    messages(client.events).some((message) => message.kind === "error" && message.text === "navigation url is not allowed"),
+    messages(client.events).some(
+      (message) => message.kind === "error" && message.text === "navigation url is not allowed",
+    ),
   );
   client.send("QUIT");
   await client.waitFor(() => client.closed !== null);
@@ -250,7 +254,9 @@ function zoomedFixture(events: InboundEvent[]): boolean {
   const image = decodePng(frame.bytes);
   const grown = rgba(image, 100, 40);
   const moved = rgba(image, 280, 40);
-  return grown[0] === 255 && grown[1] === 0 && grown[2] === 0 && moved[0] === 255 && moved[1] === 255 && moved[2] === 255;
+  return (
+    grown[0] === 255 && grown[1] === 0 && grown[2] === 0 && moved[0] === 255 && moved[1] === 255 && moved[2] === 255
+  );
 }
 
 test("zooms the fixture inside the same viewport and keeps that zoom after reload", async () => {
@@ -262,7 +268,11 @@ test("zooms the fixture inside the same viewport and keeps that zoom after reloa
     await client.waitFor(() => zoomedFixture(client.events));
     const framesBeforeReload = client.events.filter((event) => event.type === "frame").length;
     client.send("RELOAD 0");
-    await client.waitFor(() => client.events.filter((event) => event.type === "frame").length > framesBeforeReload && zoomedFixture(client.events));
+    await client.waitFor(
+      () =>
+        client.events.filter((event) => event.type === "frame").length > framesBeforeReload &&
+        zoomedFixture(client.events),
+    );
   } finally {
     client.close();
   }
@@ -435,12 +445,12 @@ test("scrolls the fixture with the vertical scrollbar", async () => {
       const pixel = canvas?.getContext("2d")?.getImageData(40, 40, 1, 1).data;
       return Boolean(
         pixel?.[0] === 255 &&
-          pixel?.[1] === 0 &&
-          pixel?.[2] === 0 &&
-          vertical &&
-          !vertical.hidden &&
-          vertical.clientHeight > 0 &&
-          horizontal?.hidden,
+        pixel?.[1] === 0 &&
+        pixel?.[2] === 0 &&
+        vertical &&
+        !vertical.hidden &&
+        vertical.clientHeight > 0 &&
+        horizontal?.hidden,
       );
     });
 
@@ -501,14 +511,14 @@ test("applies the viewport and scale from the web client", async () => {
       const rect = canvas?.getBoundingClientRect();
       return Boolean(
         canvas &&
-          canvas.width === 1024 &&
-          canvas.height === 768 &&
-          rect &&
-          rect.width === 1024 &&
-          rect.height === 768 &&
-          pixel?.[0] === 255 &&
-          pixel?.[1] === 0 &&
-          pixel?.[2] === 0,
+        canvas.width === 1024 &&
+        canvas.height === 768 &&
+        rect &&
+        rect.width === 1024 &&
+        rect.height === 768 &&
+        pixel?.[0] === 255 &&
+        pixel?.[1] === 0 &&
+        pixel?.[2] === 0,
       );
     });
 
@@ -526,13 +536,13 @@ test("applies the viewport and scale from the web client", async () => {
       const vertical = document.querySelector("#scroll-y") as HTMLElement | null;
       return Boolean(
         rect.width === 400 &&
-          rect.height === 200 &&
-          pixel?.[0] === 255 &&
-          pixel?.[1] === 255 &&
-          pixel?.[2] === 255 &&
-          horizontal?.hidden &&
-          vertical &&
-          !vertical.hidden,
+        rect.height === 200 &&
+        pixel?.[0] === 255 &&
+        pixel?.[1] === 255 &&
+        pixel?.[2] === 255 &&
+        horizontal?.hidden &&
+        vertical &&
+        !vertical.hidden,
       );
     });
 
@@ -560,13 +570,13 @@ test("applies the viewport and scale from the web client", async () => {
       const rect = canvas.getBoundingClientRect();
       return Boolean(
         rect.width === 320 &&
-          rect.height === 240 &&
-          grown?.[0] === 255 &&
-          grown?.[1] === 0 &&
-          grown?.[2] === 0 &&
-          moved?.[0] === 255 &&
-          moved?.[1] === 255 &&
-          moved?.[2] === 255,
+        rect.height === 240 &&
+        grown?.[0] === 255 &&
+        grown?.[1] === 0 &&
+        grown?.[2] === 0 &&
+        moved?.[0] === 255 &&
+        moved?.[1] === 255 &&
+        moved?.[2] === 255,
       );
     });
   } finally {
@@ -599,11 +609,11 @@ test("opens a listed test page from the tests button", async () => {
       const url = document.querySelector("#url") as HTMLInputElement | null;
       return Boolean(
         pixel &&
-          pixel[0] === 255 &&
-          pixel[1] === 0 &&
-          pixel[2] === 0 &&
-          pixel[3] === 255 &&
-          url?.value.endsWith("/tests/fixture"),
+        pixel[0] === 255 &&
+        pixel[1] === 0 &&
+        pixel[2] === 0 &&
+        pixel[3] === 255 &&
+        url?.value.endsWith("/tests/fixture"),
       );
     });
   } finally {
@@ -624,13 +634,17 @@ test("loads a page on another origin", async () => {
       ),
     );
     expect(
-      messages(client.events.slice(before)).some((message) => message.kind === "title" && message.text === "Example Domain"),
+      messages(client.events.slice(before)).some(
+        (message) => message.kind === "title" && message.text === "Example Domain",
+      ),
     ).toBe(true);
     const frame = newestFrame(client.events.slice(before));
     expect(frame?.width).toBe(320);
     expect(frame?.height).toBe(240);
     expect(
-      messages(client.events).some((message) => message.kind === "error" && message.text === "navigation url is not allowed"),
+      messages(client.events).some(
+        (message) => message.kind === "error" && message.text === "navigation url is not allowed",
+      ),
     ).toBe(false);
   } finally {
     client.close();
@@ -654,7 +668,10 @@ test("opens another site from the url bar", async () => {
       const title = document.querySelector("#title")?.textContent ?? "";
       const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;
       return Boolean(
-        url?.value.startsWith("https://example.com") && title === "Example Domain" && canvas?.width === 1024 && canvas.height === 768,
+        url?.value.startsWith("https://example.com") &&
+        title === "Example Domain" &&
+        canvas?.width === 1024 &&
+        canvas.height === 768,
       );
     });
   } finally {
@@ -678,10 +695,12 @@ test("shows websocket messages and frame images in the network view", async () =
     await page.waitForFunction(() => {
       const rows = [...document.querySelectorAll("#network-log li")];
       const hello = rows.some(
-        (row) => row.querySelector(".dir-out") !== null && row.querySelector(".body")?.textContent?.startsWith("HELLO "),
+        (row) =>
+          row.querySelector(".dir-out") !== null && row.querySelector(".body")?.textContent?.startsWith("HELLO "),
       );
       const session = rows.some(
-        (row) => row.querySelector(".dir-in") !== null && row.querySelector(".body")?.textContent?.startsWith("SESSION "),
+        (row) =>
+          row.querySelector(".dir-in") !== null && row.querySelector(".body")?.textContent?.startsWith("SESSION "),
       );
       const img = document.querySelector("#network-log img") as HTMLImageElement | null;
       return hello && session && Boolean(img && img.naturalWidth === 1024 && img.naturalHeight === 768);
@@ -742,12 +761,19 @@ test("draws map boxes and uses a hand on links and a caret on fields", async () 
       if (!box || !canvas || box.textContent !== "a") return false;
       const area = box.getBoundingClientRect();
       const frame = canvas.getBoundingClientRect();
-      return Math.abs(area.left - frame.left - 6) <= 2 && Math.abs(area.top - frame.top - 6) <= 2 && area.height >= 24 && area.height <= 28;
+      return (
+        Math.abs(area.left - frame.left - 6) <= 2 &&
+        Math.abs(area.top - frame.top - 6) <= 2 &&
+        area.height >= 24 &&
+        area.height <= 28
+      );
     });
     const canvasBox = await page.locator("#screen").boundingBox();
     if (!canvasBox) throw new Error("missing canvas");
     await page.mouse.move(canvasBox.x + 160, canvasBox.y + 19);
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe("pointer");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe(
+      "pointer",
+    );
     await page.fill("#url", "/tests/fixture");
     await page.click("#go");
     await page.waitForFunction(() => {
@@ -769,15 +795,21 @@ test("draws map boxes and uses a hand on links and a caret on fields", async () 
     const nextBox = await page.locator("#screen").boundingBox();
     if (!nextBox) throw new Error("missing canvas");
     await page.mouse.move(nextBox.x + 160, nextBox.y + 132);
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe("text");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe(
+      "text",
+    );
     await page.mouse.move(nextBox.x + 160, nextBox.y + 102);
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe("crosshair");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe(
+      "crosshair",
+    );
     await page.click("#settings-open");
     await page.uncheck("#show-map");
     await page.click("#settings-apply");
     expect(await page.locator("#map-overlay").isHidden()).toBe(true);
     await page.mouse.move(nextBox.x + 160, nextBox.y + 132);
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe("text");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe(
+      "text",
+    );
   } finally {
     await browser.close();
   }

@@ -1,5 +1,14 @@
 /** Features a Level 1 client may offer. Anything else in the protocol is Level 2. */
-export const LEVEL2_FEATURES = ["multipage", "newpage", "search", "updates", "partial", "upload", "auth", "resume"] as const;
+export const LEVEL2_FEATURES = [
+  "multipage",
+  "newpage",
+  "search",
+  "updates",
+  "partial",
+  "upload",
+  "auth",
+  "resume",
+] as const;
 
 const LEVEL1_PREF_KEYS = ["format", "colors", "quality", "dither", "scale"] as const;
 

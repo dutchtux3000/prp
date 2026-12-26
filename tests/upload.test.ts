@@ -86,7 +86,7 @@ async function waitUpload(client: PrpClient, before: number) {
   return message;
 }
 
-function postFile(url: string, body: BodyInit, filename = "hello.txt"): Promise<Response> {
+function postFile(url: string | URL, body: BodyInit, filename = "hello.txt"): Promise<Response> {
   return fetch(url, {
     method: "POST",
     body,
@@ -220,7 +220,7 @@ test("aborting the post after a partial body cancels the chooser", async () => {
         release();
       },
     });
-    const pending = fetch(url, { method: "POST", body, signal: controller.signal, duplex: "half" });
+    const pending = fetch(url, { method: "POST", body, signal: controller.signal });
     await Bun.sleep(200);
     controller.abort();
     const outcome = await Promise.race([
@@ -256,7 +256,7 @@ test("closing the session revokes the upload", async () => {
         release();
       },
     });
-    const pending = fetch(url, { method: "POST", body, duplex: "half" });
+    const pending = fetch(url, { method: "POST", body });
     await Bun.sleep(200);
     client.send("QUIT");
     await client.waitFor(() => client.closed !== null);
@@ -294,7 +294,7 @@ test("rejects an upload larger than 32 MiB", async () => {
         sent += size;
       },
     });
-    const response = await fetch(url, { method: "POST", body, duplex: "half" });
+    const response = await fetch(url, { method: "POST", body });
     expect(response.status).toBe(413);
     expect(await swatch(client, before)).toEqual([255, 0, 0, 255]);
     expect((await postFile(url, HELLO_TEXT)).status).toBe(404);
@@ -342,7 +342,9 @@ test("uploads a file from the web client", async () => {
 test("a detached upload input cannot report successful assignment", async () => {
   const registry = new UploadRegistry();
   const chooser = {
-    async setFiles() { throw new Error("detached input"); },
+    async setFiles() {
+      throw new Error("detached input");
+    },
   } as unknown as FileChooser;
   const grant = registry.claim({}, 0, chooser, () => {});
   const request = new Request(new URL(grant.url, server.origin), { method: "POST", body: "payload" });

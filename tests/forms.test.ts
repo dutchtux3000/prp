@@ -80,7 +80,9 @@ test("maps each form control and skips the hidden input", async () => {
   }
   const link = areas.find((area) => area.type === "a");
   expect(link?.href?.endsWith("/tests")).toBe(true);
-  expect(messages(client.events).some((message) => message.kind === "title" && message.text === "PRP Forms")).toBe(true);
+  expect(messages(client.events).some((message) => message.kind === "title" && message.text === "PRP Forms")).toBe(
+    true,
+  );
   client.close();
 }, 20_000);
 
@@ -99,20 +101,25 @@ test("shows form boxes and the cursor for each kind of control", async () => {
     await page.click("#settings-apply");
     await page.fill("#url", "/tests/forms");
     await page.click("#go");
-    await page.waitForFunction((types: string[]) => {
-      const canvas = document.querySelector("#screen") as HTMLElement | null;
-      if (!canvas) return false;
-      const frame = canvas.getBoundingClientRect();
-      return types.every((type) => {
-        const box = document.querySelector(`#map-overlay [data-type="${type}"]`) as HTMLElement | null;
-        return box?.textContent === type && box.getBoundingClientRect().top >= frame.top;
-      });
-    }, controls.map((control) => control.type));
+    await page.waitForFunction(
+      (types: string[]) => {
+        const canvas = document.querySelector("#screen") as HTMLElement | null;
+        if (!canvas) return false;
+        const frame = canvas.getBoundingClientRect();
+        return types.every((type) => {
+          const box = document.querySelector(`#map-overlay [data-type="${type}"]`) as HTMLElement | null;
+          return box?.textContent === type && box.getBoundingClientRect().top >= frame.top;
+        });
+      },
+      controls.map((control) => control.type),
+    );
     const canvasBox = await page.locator("#screen").boundingBox();
     if (!canvasBox) throw new Error("missing canvas");
     for (const control of controls) {
       await page.mouse.move(canvasBox.x + control.x + control.w / 2, canvasBox.y + control.y + control.h / 2);
-      const cursor = await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor);
+      const cursor = await page.evaluate(
+        () => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor,
+      );
       expect(cursor).toBe(control.cursor);
     }
   } finally {

@@ -17,10 +17,7 @@ export type ResumedBrowser = {
 
 type Release = (reason: string) => Promise<void>;
 
-export type ResumeAction =
-  | { action: "hold"; release: Release }
-  | { action: "park" }
-  | { action: "discard" };
+export type ResumeAction = { action: "hold"; release: Release } | { action: "park" } | { action: "discard" };
 
 type Entry = {
   id: string;

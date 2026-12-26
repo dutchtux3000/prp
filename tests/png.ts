@@ -1,6 +1,10 @@
 export { decodePng, type DecodedPng } from "../src/server/png";
 
-export function rgba(image: { width: number; height: number; data: Uint8Array }, x: number, y: number): [number, number, number, number] {
+export function rgba(
+  image: { width: number; height: number; data: Uint8Array },
+  x: number,
+  y: number,
+): [number, number, number, number] {
   const offset = (y * image.width + x) * 4;
   return [
     image.data[offset] ?? 0,

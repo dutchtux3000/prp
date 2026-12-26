@@ -115,7 +115,9 @@ test("negotiates jpeg and keeps the fixture red", async () => {
   const before = client.events.length;
   client.send("TEST gif");
   await client.waitFor(() =>
-    messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unsupported format"),
+    messages(client.events.slice(before)).some(
+      (message) => message.kind === "error" && message.text === "unsupported format",
+    ),
   );
   client.close();
 }, 20_000);
@@ -149,7 +151,9 @@ test("negotiates gif and keeps the fixture colors", async () => {
   const before = client.events.length;
   client.send("TEST png");
   await client.waitFor(() =>
-    messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unsupported format"),
+    messages(client.events.slice(before)).some(
+      (message) => message.kind === "error" && message.text === "unsupported format",
+    ),
   );
   client.close();
 }, 20_000);
@@ -206,7 +210,13 @@ test("maps the fixture swatches to black and white", async () => {
 
 test("ignores an unknown format, palette, and quality", async () => {
   const client = await openedClient();
-  await handshake(client, ["FORMATS png jpeg", "PREFER format gif", "PREFER colors 9", "PREFER quality 0", "PREFER dither q"]);
+  await handshake(client, [
+    "FORMATS png jpeg",
+    "PREFER format gif",
+    "PREFER colors 9",
+    "PREFER quality 0",
+    "PREFER dither q",
+  ]);
   expect(messages(client.events).find((message) => message.kind === "formats")).toEqual({
     kind: "formats",
     formats: ["png", "jpeg"],
@@ -274,7 +284,9 @@ test("switches the web client to gif and decodes it on the canvas", async () => 
     await page.waitForFunction(() => {
       const go = document.querySelector("#go") as HTMLButtonElement | null;
       const format = document.querySelector("#format") as HTMLSelectElement | null;
-      return Boolean(go && !go.disabled && document.querySelector("#probe")?.textContent === "Test GIF" && format?.value === "gif");
+      return Boolean(
+        go && !go.disabled && document.querySelector("#probe")?.textContent === "Test GIF" && format?.value === "gif",
+      );
     });
     await page.fill("#url", "/tests/fixture");
     await page.click("#go");
@@ -285,13 +297,13 @@ test("switches the web client to gif and decodes it on the canvas", async () => 
       const green = canvas.getContext("2d")?.getImageData(280, 40, 1, 1).data;
       return Boolean(
         pixel &&
-          green &&
-          pixel[0] === 255 &&
-          pixel[1] === 0 &&
-          pixel[2] === 0 &&
-          green[0] === 0 &&
-          green[1] === 255 &&
-          green[2] === 0,
+        green &&
+        pixel[0] === 255 &&
+        pixel[1] === 0 &&
+        pixel[2] === 0 &&
+        green[0] === 0 &&
+        green[1] === 255 &&
+        green[2] === 0,
       );
     });
     await page.click("#probe");
@@ -328,13 +340,13 @@ test("reduces the fixture to black and white from the settings dialog", async ()
       const green = context?.getImageData(280, 40, 1, 1).data;
       return Boolean(
         red &&
-          green &&
-          red[0] === 0 &&
-          red[1] === 0 &&
-          red[2] === 0 &&
-          green[0] === 255 &&
-          green[1] === 255 &&
-          green[2] === 255,
+        green &&
+        red[0] === 0 &&
+        red[1] === 0 &&
+        red[2] === 0 &&
+        green[0] === 255 &&
+        green[1] === 255 &&
+        green[2] === 255,
       );
     });
   } finally {

@@ -1,6 +1,4 @@
-export type WireLine =
-  | { ok: true; line: string }
-  | { ok: false; reason: string };
+export type WireLine = { ok: true; line: string } | { ok: false; reason: string };
 
 /** One PRP control message is a single LF-terminated line. */
 export function readWireLine(input: string): WireLine {

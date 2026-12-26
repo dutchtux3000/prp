@@ -40,7 +40,12 @@ export function decodePng(bytes: Uint8Array): DecodedPng {
   while (offset + 8 <= bytes.length) {
     const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 8);
     const length = view.getUint32(0);
-    const type = String.fromCharCode(bytes[offset + 4] ?? 0, bytes[offset + 5] ?? 0, bytes[offset + 6] ?? 0, bytes[offset + 7] ?? 0);
+    const type = String.fromCharCode(
+      bytes[offset + 4] ?? 0,
+      bytes[offset + 5] ?? 0,
+      bytes[offset + 6] ?? 0,
+      bytes[offset + 7] ?? 0,
+    );
     const start = offset + 8;
     const data = bytes.subarray(start, start + length);
     offset = start + length + 4;

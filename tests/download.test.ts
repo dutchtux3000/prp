@@ -61,7 +61,9 @@ async function clickLink(client: PrpClient, suffix: string) {
   client.send(`MOUSE 0 ${x} ${y}`);
   client.send(`CLICK 0 ${x} ${y} 1`);
   await client.waitFor(() => messages(client.events).filter((message) => message.kind === "download").length > before);
-  const message = messages(client.events).filter((item) => item.kind === "download").at(-1);
+  const message = messages(client.events)
+    .filter((item) => item.kind === "download")
+    .at(-1);
   if (message?.kind !== "download") throw new Error("missing download");
   return message;
 }
@@ -196,10 +198,7 @@ test("saves a download from the page", async () => {
     if (!box) throw new Error("canvas has no box");
     await page.mouse.click(box.x + (80 / 1024) * box.width, box.y + (26 / 768) * box.height);
     await page.waitForFunction(() => document.querySelector("#downloads button") !== null);
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.click("#downloads button"),
-    ]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#downloads button")]);
     expect(download.suggestedFilename()).toBe("hello.txt");
     const stream = await download.createReadStream();
     const parts: Buffer[] = [];

@@ -99,7 +99,9 @@ test("rejects refresh for an unknown page", async () => {
   const before = client.events.length;
   client.send("REFRESH 4");
   await client.waitFor(() =>
-    messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unknown page"),
+    messages(client.events.slice(before)).some(
+      (message) => message.kind === "error" && message.text === "unknown page",
+    ),
   );
   client.close();
 }, 20_000);
@@ -174,10 +176,10 @@ test("shows a changed page from the web client", async () => {
       const go = document.querySelector("#go") as HTMLButtonElement | null;
       return Boolean(
         refresh &&
-          !refresh.disabled &&
-          go &&
-          !go.disabled &&
-          document.querySelector("#status")?.textContent === "ready",
+        !refresh.disabled &&
+        go &&
+        !go.disabled &&
+        document.querySelector("#status")?.textContent === "ready",
       );
     });
     await page.evaluate(() => {
@@ -197,9 +199,9 @@ test("shows a changed page from the web client", async () => {
       const refresh = document.querySelector("#refresh") as HTMLButtonElement | null;
       return Boolean(
         seen.includes("handshake") &&
-          refresh &&
-          !refresh.disabled &&
-          document.querySelector("#status")?.textContent === "ready",
+        refresh &&
+        !refresh.disabled &&
+        document.querySelector("#status")?.textContent === "ready",
       );
     });
     await page.fill("#url", "/tests/updates");

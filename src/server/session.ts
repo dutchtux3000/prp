@@ -34,8 +34,16 @@ import { ResumeRegistry, type ResumedPage } from "./resume";
 import { UploadRegistry } from "./uploads";
 import type { Outbound } from "./outbound";
 import {
-  colorCount, ditherMode, encodePixels, framePixels, IMPLEMENTED_FORMATS,
-  isFrameFormat, jpegQuality, probeImage, transcodePng, type FrameFormat,
+  colorCount,
+  ditherMode,
+  encodePixels,
+  framePixels,
+  IMPLEMENTED_FORMATS,
+  isFrameFormat,
+  jpegQuality,
+  probeImage,
+  transcodePng,
+  type FrameFormat,
 } from "./codec";
 import { resolveNavigation } from "./location";
 import { prefsForSession } from "./levels";
@@ -1002,7 +1010,8 @@ export class PrpSession {
   }
 
   private planUpdate(pageId: number): void {
-    if (this.closed || this.updateInterval === null || this.updateScheduled.has(pageId) || !this.pages.has(pageId)) return;
+    if (this.closed || this.updateInterval === null || this.updateScheduled.has(pageId) || !this.pages.has(pageId))
+      return;
     this.updateScheduled.add(pageId);
     const wait = Math.max(0, (this.nextUpdateAt.get(pageId) ?? 0) - Date.now());
     const timer = setTimeout(() => {
@@ -1076,15 +1085,17 @@ export class PrpSession {
     const uploadsClosed = this.uploads.revokeOwner(this);
     console.info("prp connection close");
     console.info(`prp session ${id.slice(0, 8)} park`);
-    const drain = uploadsClosed.then(() => this.drainChain()).then(() => {
-      if (this.remote && this.sessionId) {
-        this.registry.notePages(this.sessionId, this.snapshotPages(), this.remote.viewportScale);
-      }
-      this.baselines.clear();
-      this.finds.clear();
-      this.remote = null;
-      this.pages.clear();
-    });
+    const drain = uploadsClosed
+      .then(() => this.drainChain())
+      .then(() => {
+        if (this.remote && this.sessionId) {
+          this.registry.notePages(this.sessionId, this.snapshotPages(), this.remote.viewportScale);
+        }
+        this.baselines.clear();
+        this.finds.clear();
+        this.remote = null;
+        this.pages.clear();
+      });
     this.registry.park(id, this.snapshotPages(), remote.viewportScale, drain);
   }
 

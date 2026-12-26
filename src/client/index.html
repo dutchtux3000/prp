@@ -1,10 +1,10 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PRP</title>
-    <link rel="stylesheet" href="/assets/client.css">
+    <link rel="stylesheet" href="/assets/client.css" />
   </head>
   <body>
     <header>
@@ -13,7 +13,7 @@
       <button id="reload" type="button" disabled>Reload</button>
       <form id="nav">
         <label for="url">URL</label>
-        <input id="url" type="text" spellcheck="false" autocomplete="off" disabled placeholder="/tests">
+        <input id="url" type="text" spellcheck="false" autocomplete="off" disabled placeholder="/tests" />
         <button id="go" type="submit" disabled>Go</button>
       </form>
       <button id="tests" type="button" disabled>Tests</button>
@@ -26,7 +26,7 @@
     </header>
     <form id="find">
       <label for="query">Find</label>
-      <input id="query" type="text" spellcheck="false" autocomplete="off" disabled>
+      <input id="query" type="text" spellcheck="false" autocomplete="off" disabled />
       <button id="find-next" type="submit" disabled>Next</button>
       <button id="find-prev" type="button" disabled>Prev</button>
       <button id="find-clear" type="button" disabled>Clear</button>
@@ -42,11 +42,31 @@
           <canvas id="screen" width="1024" height="768"></canvas>
           <div id="map-overlay" hidden></div>
         </div>
-        <div id="scroll-y" hidden role="scrollbar" aria-orientation="vertical" aria-controls="screen" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-label="Vertical">
+        <div
+          id="scroll-y"
+          hidden
+          role="scrollbar"
+          aria-orientation="vertical"
+          aria-controls="screen"
+          aria-valuemin="0"
+          aria-valuemax="0"
+          aria-valuenow="0"
+          aria-label="Vertical"
+        >
           <div id="thumb-y"></div>
         </div>
       </div>
-      <div id="scroll-x" hidden role="scrollbar" aria-orientation="horizontal" aria-controls="screen" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-label="Horizontal">
+      <div
+        id="scroll-x"
+        hidden
+        role="scrollbar"
+        aria-orientation="horizontal"
+        aria-controls="screen"
+        aria-valuemin="0"
+        aria-valuemax="0"
+        aria-valuenow="0"
+        aria-label="Horizontal"
+      >
         <div id="thumb-x"></div>
       </div>
     </div>
@@ -63,10 +83,10 @@
       <div id="network-bar">
         <h2>Network</h2>
         <div id="network-filters">
-          <label><input id="network-in" type="checkbox" checked> In</label>
-          <label><input id="network-out" type="checkbox" checked> Out</label>
-          <label><input id="network-images" type="checkbox" checked> Images</label>
-          <label><input id="network-auth" type="checkbox" autocomplete="off"> Show passwords and realms</label>
+          <label><input id="network-in" type="checkbox" checked /> In</label>
+          <label><input id="network-out" type="checkbox" checked /> Out</label>
+          <label><input id="network-images" type="checkbox" checked /> Images</label>
+          <label><input id="network-auth" type="checkbox" autocomplete="off" /> Show passwords and realms</label>
         </div>
         <button id="network-clear" type="button">Clear</button>
       </div>
@@ -88,11 +108,11 @@
         <section>
           <h3>Viewport</h3>
           <label for="view-width">Width</label>
-          <input id="view-width" type="number" inputmode="numeric" min="1" max="1920" step="1" value="1024" disabled>
+          <input id="view-width" type="number" inputmode="numeric" min="1" max="1920" step="1" value="1024" disabled />
           <label for="view-height">Height</label>
-          <input id="view-height" type="number" inputmode="numeric" min="1" max="1080" step="1" value="768" disabled>
+          <input id="view-height" type="number" inputmode="numeric" min="1" max="1080" step="1" value="768" disabled />
           <label for="view-scale">Zoom</label>
-          <input id="view-scale" type="number" inputmode="decimal" min="0" max="4" step="any" value="1" disabled>
+          <input id="view-scale" type="number" inputmode="decimal" min="0" max="4" step="any" value="1" disabled />
         </section>
         <section>
           <h3>Picture</h3>
@@ -103,7 +123,7 @@
             <option value="gif">GIF</option>
           </select>
           <label for="quality">JPEG quality</label>
-          <input id="quality" type="number" inputmode="numeric" min="1" max="100" step="1" value="90" disabled>
+          <input id="quality" type="number" inputmode="numeric" min="1" max="100" step="1" value="90" disabled />
           <label for="colors">Colors</label>
           <select id="colors" disabled>
             <option value="" selected>Full</option>
@@ -139,9 +159,11 @@
         <section id="settings-map">
           <h3>Map</h3>
           <label for="show-map">Show boxes</label>
-          <input id="show-map" type="checkbox" disabled>
+          <input id="show-map" type="checkbox" disabled />
         </section>
-        <p id="settings-note">Picture, updates, and popups apply when the session reconnects. Viewport and map boxes apply immediately.</p>
+        <p id="settings-note">
+          Picture, updates, and popups apply when the session reconnects. Viewport and map boxes apply immediately.
+        </p>
         <div class="actions">
           <button id="settings-cancel" type="button">Cancel</button>
           <button id="settings-apply" type="submit" disabled>Apply</button>
@@ -154,9 +176,9 @@
         <p id="auth-realm"></p>
         <section>
           <label for="auth-user">User</label>
-          <input id="auth-user" type="text" autocomplete="username" disabled>
+          <input id="auth-user" type="text" autocomplete="username" disabled />
           <label for="auth-pass">Password</label>
-          <input id="auth-pass" type="password" autocomplete="current-password" disabled>
+          <input id="auth-pass" type="password" autocomplete="current-password" disabled />
         </section>
         <div class="actions">
           <button id="auth-cancel" type="button" disabled>Cancel</button>
@@ -164,7 +186,7 @@
         </div>
       </form>
     </dialog>
-    <input id="key-capture" type="text" autocomplete="off" aria-label="Remote keyboard">
+    <input id="key-capture" type="text" autocomplete="off" aria-label="Remote keyboard" />
     <script type="module" src="/assets/client.js"></script>
   </body>
 </html>

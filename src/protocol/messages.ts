@@ -148,8 +148,8 @@ export type InboundEvent =
       partial: boolean;
       x?: number;
       y?: number;
-      bytes: Uint8Array;
+      bytes: Uint8Array<ArrayBuffer>;
     }
-  | { type: "test"; format: string; width: number; height: number; bytes: Uint8Array }
+  | { type: "test"; format: string; width: number; height: number; bytes: Uint8Array<ArrayBuffer> }
   | { type: "map"; pageId: number; areas: Area[] }
   | { type: "protocol-error"; reason: string };

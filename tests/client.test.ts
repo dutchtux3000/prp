@@ -25,7 +25,13 @@ async function mockSession(page: Page, features: string, formats = "png") {
     socket = ws;
     ws.onMessage((line) => {
       if (line === "READY\n") {
-        send("SESSION local", "FEATURES " + features, "FORMATS " + formats, "PAGE 0 about:blank", "STATUS 0 0 about:blank");
+        send(
+          "SESSION local",
+          "FEATURES " + features,
+          "FORMATS " + formats,
+          "PAGE 0 about:blank",
+          "STATUS 0 0 about:blank",
+        );
       }
     });
   });
@@ -64,7 +70,10 @@ test("Quit discards the live session and Connect starts a fresh one", async () =
     }
     await page.click("#reconnect");
     await page.waitForSelector("#go:enabled");
-    expect((await outbound(page)).filter((l) => l.startsWith("HELLO "))).toEqual(["HELLO 1 1024 768 1", "HELLO 1 1024 768 1"]);
+    expect((await outbound(page)).filter((l) => l.startsWith("HELLO "))).toEqual([
+      "HELLO 1 1024 768 1",
+      "HELLO 1 1024 768 1",
+    ]);
   } finally {
     await page.close();
   }
@@ -122,7 +131,10 @@ test("queues sign-in requests and removes challenges for closed pages", async ()
     await page.click("#network-open");
     await page.check("#network-auth");
     expect(await log.textContent()).toContain("First realm");
-    expect((await outbound(page)).filter((l) => l.startsWith("AUTH "))).toEqual(["AUTH 0 basic ada:one: two", "AUTH 1 basic"]);
+    expect((await outbound(page)).filter((l) => l.startsWith("AUTH "))).toEqual([
+      "AUTH 0 basic ada:one: two",
+      "AUTH 1 basic",
+    ]);
     await page.click("#network-open");
     expect(await log.innerHTML()).not.toContain("ada:one");
     expect(await page.isChecked("#network-auth")).toBe(false);

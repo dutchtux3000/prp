@@ -47,9 +47,7 @@ test("quantizes to the fixed palettes", () => {
   expect([...reduceColors(gray, 1, 1, 16, "n").subarray(0, 3)]).toEqual([85, 0, 0]);
   expect([...reduceColors(gray, 1, 1, 256, "n").subarray(0, 3)]).toEqual([109, 109, 85]);
 
-  const swatches = new Uint8Array([
-    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
-  ]);
+  const swatches = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255]);
   const mono = reduceColors(swatches, 4, 1, 2, "n");
   expect([...mono.subarray(0, 3)]).toEqual([0, 0, 0]);
   expect([...mono.subarray(4, 7)]).toEqual([255, 255, 255]);
@@ -192,7 +190,5 @@ test("encodes a still gif and keeps exact colors under 256", () => {
 
 test("rounds luminance before the monochrome threshold", () => {
   const values = new Uint8Array([128, 128, 128, 255, 127, 128, 128, 255, 128, 127, 128, 255]);
-  expect([...reduceColors(values, 3, 1, 2, "n")]).toEqual([
-    255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255,
-  ]);
+  expect([...reduceColors(values, 3, 1, 2, "n")]).toEqual([255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255]);
 });

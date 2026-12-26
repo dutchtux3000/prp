@@ -9,7 +9,7 @@ let viewScaleText = "1";
 let frameEpoch = 0;
 let shownUrl = "";
 const FORMATS = ["png", "jpeg", "gif"] as const;
-type PictureFormat = typeof FORMATS[number];
+type PictureFormat = (typeof FORMATS)[number];
 let pictureFormat: PictureFormat = "png";
 const formats = new Set<string>();
 const features = new Set<string>();
@@ -494,7 +494,11 @@ function applyNetworkFilter(): void {
   networkPanel.classList.toggle("hide-images", !networkImages.checked);
 }
 
-function recordNetwork(direction: "in" | "out" | "note", text: string, image?: { bytes: Uint8Array; mime: string; alt: string }): void {
+function recordNetwork(
+  direction: "in" | "out" | "note",
+  text: string,
+  image?: { bytes: Uint8Array<ArrayBuffer>; mime: string; alt: string },
+): void {
   const nearBottom = networkLog.scrollHeight - networkLog.scrollTop - networkLog.clientHeight < 24;
   const item = document.createElement("li");
   item.dataset.dir = direction;
@@ -534,7 +538,7 @@ function recordInboundText(raw: string): void {
   }
 }
 
-function recordInboundBinary(bytes: Uint8Array): void {
+function recordInboundBinary(bytes: Uint8Array<ArrayBuffer>): void {
   const header = expectImage;
   expectImage = null;
   const mime = header ? imageMime(header.format) : null;
@@ -904,7 +908,14 @@ function settingsProblem(): string {
   const scaleText = viewScaleInput.value.trim();
   const width = /^(?:0|[1-9]\d*)$/.test(widthText) ? Number(widthText) : Number.NaN;
   const height = /^(?:0|[1-9]\d*)$/.test(heightText) ? Number(heightText) : Number.NaN;
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 1920 || height > 1080) {
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width > 1920 ||
+    height > 1080
+  ) {
     return "viewport is out of range";
   }
   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(scaleText)) return "scale is out of range";
@@ -913,11 +924,15 @@ function settingsProblem(): string {
   const quality = qualityInput.value.trim();
   if (!/^(?:[1-9]\d?|100)$/.test(quality)) return "quality is out of range";
   const colors = colorsSelect.value;
-  if (colors !== "" && colors !== "2" && colors !== "16" && colors !== "216" && colors !== "256") return "colors are out of range";
+  if (colors !== "" && colors !== "2" && colors !== "16" && colors !== "216" && colors !== "256")
+    return "colors are out of range";
   const updates = updatesSelect.value;
-  if (updates !== "off" && updates !== "on" && !/^(?:[1-9]|[12]\d|30)$/.test(updates)) return "updates are out of range";
-  if (formatSelect.value !== "png" && formatSelect.value !== "jpeg" && formatSelect.value !== "gif") return "format is not supported";
-  if (ditherSelect.value !== "n" && ditherSelect.value !== "d" && ditherSelect.value !== "p") return "dither is not supported";
+  if (updates !== "off" && updates !== "on" && !/^(?:[1-9]|[12]\d|30)$/.test(updates))
+    return "updates are out of range";
+  if (formatSelect.value !== "png" && formatSelect.value !== "jpeg" && formatSelect.value !== "gif")
+    return "format is not supported";
+  if (ditherSelect.value !== "n" && ditherSelect.value !== "d" && ditherSelect.value !== "p")
+    return "dither is not supported";
   if (newpageSelect.value !== "allow" && newpageSelect.value !== "block" && newpageSelect.value !== "samepage") {
     return "popups are not supported";
   }
@@ -1048,7 +1063,7 @@ function enqueuePaint(page: PageView, task: () => Promise<void>): void {
 
 async function paintFrame(
   page: PageView,
-  bytes: Uint8Array,
+  bytes: Uint8Array<ArrayBuffer>,
   width: number,
   height: number,
   format: string,
@@ -1092,7 +1107,12 @@ async function paintFrame(
   }
 }
 
-async function measureTest(bytes: Uint8Array, format: string, width: number, height: number): Promise<void> {
+async function measureTest(
+  bytes: Uint8Array<ArrayBuffer>,
+  format: string,
+  width: number,
+  height: number,
+): Promise<void> {
   const source = socket;
   const started = performance.now();
   try {

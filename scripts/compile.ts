@@ -13,8 +13,7 @@ import type { BunPlugin } from "bun";
 const optionalSpecifier = /^(chromium-bidi\/|electron(?:\/|$)|vite(?:\/|$))/;
 // coreBundle.js uses __dirname for packageRoot and the webp helper. Point every
 // one of those at the sidecar copied next to the executable.
-const playwrightLibDir =
-  'require("path").join(require("path").dirname(process.execPath),"playwright-core","lib")';
+const playwrightLibDir = 'require("path").join(require("path").dirname(process.execPath),"playwright-core","lib")';
 
 const embedPlaywrightRuntime: BunPlugin = {
   name: "embed-playwright-runtime",

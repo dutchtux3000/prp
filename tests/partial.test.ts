@@ -147,10 +147,10 @@ test("composites a partial frame on the displayed canvas", async () => {
       const go = document.querySelector("#go") as HTMLButtonElement | null;
       return Boolean(
         refresh &&
-          !refresh.disabled &&
-          go &&
-          !go.disabled &&
-          document.querySelector("#status")?.textContent === "ready",
+        !refresh.disabled &&
+        go &&
+        !go.disabled &&
+        document.querySelector("#status")?.textContent === "ready",
       );
     });
     await page.evaluate(() => {
@@ -170,9 +170,9 @@ test("composites a partial frame on the displayed canvas", async () => {
       const refresh = document.querySelector("#refresh") as HTMLButtonElement | null;
       return Boolean(
         seen.includes("handshake") &&
-          refresh &&
-          !refresh.disabled &&
-          document.querySelector("#status")?.textContent === "ready",
+        refresh &&
+        !refresh.disabled &&
+        document.querySelector("#status")?.textContent === "ready",
       );
     });
     await page.fill("#url", "/tests/updates");
@@ -223,14 +223,18 @@ test("dithered patches composite to the same pixels as a full viewport", async (
         async function snapshot(command: string) {
           const start = client.events.length;
           client.send(command);
-          await client.waitFor(() => messages(client.events.slice(start)).some((m) =>
-            m.kind === "status" && !m.loading && m.url.endsWith("/tests/fixture")));
+          await client.waitFor(() =>
+            messages(client.events.slice(start)).some(
+              (m) => m.kind === "status" && !m.loading && m.url.endsWith("/tests/fixture"),
+            ),
+          );
           const frame = newestFrame(client.events.slice(start));
           if (!frame) throw new Error("missing frame for " + command);
           return frame;
         }
-        await client.waitFor(() => messages(client.events).some((m) =>
-          m.kind === "status" && !m.loading && m.url.endsWith("/tests/fixture")));
+        await client.waitFor(() =>
+          messages(client.events).some((m) => m.kind === "status" && !m.loading && m.url.endsWith("/tests/fixture")),
+        );
         const view = "VIEW 0 349 259";
         const base = decode((await snapshot(view)).bytes);
         const patch = await snapshot("CLICK 0 160 110");

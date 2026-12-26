@@ -93,9 +93,9 @@ test("rejects an unknown session id", async () => {
         client.closed !== null ||
         messages(client.events).some((message) => message.kind === "error" && message.text === "resume failed"),
     );
-    expect(messages(client.events).some((message) => message.kind === "error" && message.text === "resume failed")).toBe(
-      true,
-    );
+    expect(
+      messages(client.events).some((message) => message.kind === "error" && message.text === "resume failed"),
+    ).toBe(true);
     expect(messages(client.events).some((message) => message.kind === "session")).toBe(false);
     await client.waitFor(() => client.closed !== null);
   } finally {
@@ -179,9 +179,9 @@ test("discards a session after QUIT", async () => {
           next.closed !== null ||
           messages(next.events).some((message) => message.kind === "error" && message.text === "resume failed"),
       );
-      expect(messages(next.events).some((message) => message.kind === "error" && message.text === "resume failed")).toBe(
-        true,
-      );
+      expect(
+        messages(next.events).some((message) => message.kind === "error" && message.text === "resume failed"),
+      ).toBe(true);
       await next.waitFor(() => next.closed !== null);
     } finally {
       next.close();
@@ -210,9 +210,9 @@ test("expires a parked session", async () => {
           next.closed !== null ||
           messages(next.events).some((message) => message.kind === "error" && message.text === "resume failed"),
       );
-      expect(messages(next.events).some((message) => message.kind === "error" && message.text === "resume failed")).toBe(
-        true,
-      );
+      expect(
+        messages(next.events).some((message) => message.kind === "error" && message.text === "resume failed"),
+      ).toBe(true);
       expect(messages(next.events).some((message) => message.kind === "session")).toBe(false);
       await next.waitFor(() => next.closed !== null);
     } finally {
@@ -352,7 +352,10 @@ test("a failed format negotiation discards the parked session", async () => {
     const hello = `HELLO 1 320 240 1 ${sessionIdOf(first)}`;
     first.close();
     await first.waitFor(() => first.closed !== null);
-    for (const [format, error] of [["ab8", "no common image format"], ["png", "resume failed"]]) {
+    for (const [format, error] of [
+      ["ab8", "no common image format"],
+      ["png", "resume failed"],
+    ]) {
       const next = await openedClient();
       try {
         next.send(hello);
@@ -375,8 +378,9 @@ test("enabling updates on resume watches the loaded document without reload", as
   try {
     await handshake(first, "scroll resume updates");
     first.send("NAV 0 /tests/updates");
-    await first.waitFor(() => messages(first.events).some((m) =>
-      m.kind === "status" && !m.loading && m.url.endsWith("/tests/updates")));
+    await first.waitFor(() =>
+      messages(first.events).some((m) => m.kind === "status" && !m.loading && m.url.endsWith("/tests/updates")),
+    );
     first.close();
     await first.waitFor(() => first.closed !== null);
     const next = await openedClient();

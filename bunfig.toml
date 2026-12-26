@@ -1,2 +1,17 @@
 [test]
 timeout = 120000
+
+[fmt]
+printWidth = 120
+ignorePatterns = [
+  "/*",
+  "!/src/",
+  "!/tests/",
+  "!/scripts/",
+  "!/.github/",
+  "!/bunfig.toml",
+  "!/package.json",
+  "!/tsconfig.json",
+  # Preserve intentional whitespace in the browser fixtures.
+  "/src/server/pages/*.html",
+]

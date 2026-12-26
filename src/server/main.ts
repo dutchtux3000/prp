@@ -16,7 +16,9 @@ const loadDelayMs = loadDelayMsFromEnv();
 let running;
 try {
   running = await startServer({
-    port, hostname, loadDelayMs,
+    port,
+    hostname,
+    loadDelayMs,
     trustedProxy: process.env.PRP_TRUSTED_PROXY,
     publicOrigin: process.env.PRP_PUBLIC_ORIGIN,
   });

@@ -455,13 +455,7 @@ function parseSize(rest: string): ServerMessage {
   const contentWidth = parseUint(tokens?.[1] ?? "");
   const contentHeight = parseUint(tokens?.[2] ?? "");
   const scrollable = bit(tokens?.[3] ?? "");
-  if (
-    tokens === null ||
-    pageId === null ||
-    contentWidth === null ||
-    contentHeight === null ||
-    scrollable === null
-  ) {
+  if (tokens === null || pageId === null || contentWidth === null || contentHeight === null || scrollable === null) {
     return invalidServer("SIZE", "invalid SIZE");
   }
   return { kind: "size", pageId, contentWidth, contentHeight, scrollable };
@@ -474,14 +468,7 @@ function parseFrame(rest: string): ServerMessage {
   const width = parseUint(tokens?.[2] ?? "");
   const height = parseUint(tokens?.[3] ?? "");
   const length = parseUint(tokens?.[4] ?? "");
-  if (
-    tokens === null ||
-    pageId === null ||
-    !isToken(format) ||
-    width === null ||
-    height === null ||
-    length === null
-  ) {
+  if (tokens === null || pageId === null || !isToken(format) || width === null || height === null || length === null) {
     return invalidServer("FRAME", "invalid FRAME");
   }
   if (tokens.length >= 6) {
@@ -548,7 +535,15 @@ function parseMatch(rest: string): ServerMessage {
   const pageId = pageIdOf(tokens?.[0] ?? "");
   const index = parseUint(tokens?.[1] ?? "");
   const total = parseUint(tokens?.[2] ?? "");
-  if (tokens === null || pageId === null || index === null || total === null || index < 1 || total < 1 || index > total) {
+  if (
+    tokens === null ||
+    pageId === null ||
+    index === null ||
+    total === null ||
+    index < 1 ||
+    total < 1 ||
+    index > total
+  ) {
     return invalidServer("MATCH", "invalid MATCH");
   }
   return { kind: "match", pageId, index, total };

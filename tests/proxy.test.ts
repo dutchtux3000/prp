@@ -37,7 +37,13 @@ test("proxy upgrades check the socket peer and public origin independently of fo
     try {
       expect(await connects(server.origin, publicOrigin)).toBe(peer === trustedProxy);
       expect(await connects(server.origin)).toBe(peer === trustedProxy);
-      for (const invalid of [server.origin, "http://prp.example:8443", "https://prp.example", "https://other.example:8443", "null"]) {
+      for (const invalid of [
+        server.origin,
+        "http://prp.example:8443",
+        "https://prp.example",
+        "https://other.example:8443",
+        "null",
+      ]) {
         expect(await connects(server.origin, invalid)).toBe(false);
       }
     } finally {

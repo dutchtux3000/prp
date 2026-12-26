@@ -8,9 +8,19 @@ const BAYER = [
   [15, 7, 13, 5],
 ];
 
-const LEVELS: Record<Exclude<ColorCount, 2>, { r: number[]; g: number[]; b: number[]; rs: number; gs: number; bs: number }> = {
+const LEVELS: Record<
+  Exclude<ColorCount, 2>,
+  { r: number[]; g: number[]; b: number[]; rs: number; gs: number; bs: number }
+> = {
   16: { r: [0, 85, 170, 255], g: [0, 255], b: [0, 255], rs: 85, gs: 255, bs: 255 },
-  216: { r: [0, 51, 102, 153, 204, 255], g: [0, 51, 102, 153, 204, 255], b: [0, 51, 102, 153, 204, 255], rs: 51, gs: 51, bs: 51 },
+  216: {
+    r: [0, 51, 102, 153, 204, 255],
+    g: [0, 51, 102, 153, 204, 255],
+    b: [0, 51, 102, 153, 204, 255],
+    rs: 51,
+    gs: 51,
+    bs: 51,
+  },
   256: {
     r: [0, 36, 73, 109, 146, 182, 219, 255],
     g: [0, 36, 73, 109, 146, 182, 219, 255],
@@ -40,7 +50,15 @@ function nearest(levels: number[], value: number): number {
   return best;
 }
 
-function quantize(red: number, green: number, blue: number, colors: ColorCount, bias = 0, biasG = 0, biasB = 0): [number, number, number] {
+function quantize(
+  red: number,
+  green: number,
+  blue: number,
+  colors: ColorCount,
+  bias = 0,
+  biasG = 0,
+  biasB = 0,
+): [number, number, number] {
   if (colors === 2) {
     const luma = (299 * red + 587 * green + 114 * blue) / 1000 + bias;
     const value = Math.round(luma) < 128 ? 0 : 255;
@@ -59,7 +77,13 @@ function write(out: Uint8Array, rgba: Uint8Array, index: number, red: number, gr
 }
 
 /** Return a new RGBA buffer limited to the fixed palette. */
-export function reduceColors(rgba: Uint8Array, width: number, height: number, colors: ColorCount, dither: Dither): Uint8Array {
+export function reduceColors(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  colors: ColorCount,
+  dither: Dither,
+): Uint8Array {
   const out = new Uint8Array(rgba.length);
   if (dither === "d") return floyd(rgba, out, width, height, colors);
   for (let y = 0; y < height; y += 1) {
@@ -70,7 +94,7 @@ export function reduceColors(rgba: Uint8Array, width: number, height: number, co
       let biasG = 0;
       let biasB = 0;
       if (dither === "p") {
-        const spread = ((BAYER[y & 3]?.[x & 3] ?? 0) / 16 - 0.5);
+        const spread = (BAYER[y & 3]?.[x & 3] ?? 0) / 16 - 0.5;
         if (colors === 2) biasR = spread * 255;
         else {
           const palette = LEVELS[colors];

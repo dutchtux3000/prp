@@ -73,11 +73,7 @@ function newestFrame(events: InboundEvent[]) {
   return found[found.length - 1];
 }
 
-async function waitSwatch(
-  client: PrpClient,
-  since: number,
-  expected: [number, number, number, number],
-): Promise<void> {
+async function waitSwatch(client: PrpClient, since: number, expected: [number, number, number, number]): Promise<void> {
   await client.waitFor(() => {
     const frame = newestFrame(client.events.slice(since));
     if (!frame || frame.width !== 320 || frame.height !== 240) return false;
@@ -202,7 +198,9 @@ test("rejects auth when nothing is pending or the page is unknown", async () => 
     const unknown = client.events.length;
     client.send("AUTH 4 basic ada:x");
     await client.waitFor(() =>
-      messages(client.events.slice(unknown)).some((message) => message.kind === "error" && message.text === "unknown page"),
+      messages(client.events.slice(unknown)).some(
+        (message) => message.kind === "error" && message.text === "unknown page",
+      ),
     );
   } finally {
     client.close();
@@ -218,7 +216,9 @@ test("an unsupported scheme does not answer the basic challenge", async () => {
     await waitAuth(client, before);
     client.send("AUTH 0 digest nope");
     await client.waitFor(() =>
-      messages(client.events.slice(before)).some((message) => message.kind === "error" && message.text === "unsupported scheme"),
+      messages(client.events.slice(before)).some(
+        (message) => message.kind === "error" && message.text === "unsupported scheme",
+      ),
     );
     client.send("AUTH 0 basic");
     await waitSwatch(client, before, [255, 0, 0, 255]);
@@ -253,7 +253,9 @@ test("closing the session unblocks a pending challenge", async () => {
       await handshake(next, "scroll");
       const before = next.events.length;
       next.send(`NAV 0 ${server.origin}/tests/fixture`);
-      await next.waitFor(() => frames(next.events.slice(before)).some((frame) => frame.width === 320 && frame.height === 240));
+      await next.waitFor(() =>
+        frames(next.events.slice(before)).some((frame) => frame.width === 320 && frame.height === 240),
+      );
     } finally {
       next.close();
     }
@@ -274,7 +276,9 @@ test("snapshots the signed-in page after a link click when updates are off", asy
     client.send(`AUTH 0 basic ${AUTH_USER}:${AUTH_PASSWORD}`);
     await waitSwatch(client, answered, [0, 0, 255, 255]);
     expect(messages(client.events).filter((message) => message.kind === "authreq")).toHaveLength(1);
-    expect(messages(client.events).some((message) => message.kind === "error" && message.text === "navigation failed")).toBe(false);
+    expect(
+      messages(client.events).some((message) => message.kind === "error" && message.text === "navigation failed"),
+    ).toBe(false);
   } finally {
     client.close();
   }
@@ -288,11 +292,15 @@ test("a slow sign-in still snapshots the page", async () => {
     client.send(`NAV 0 ${server.origin}/tests/auth`);
     await waitAuth(client, before);
     await new Promise((resolve) => setTimeout(resolve, 16_000));
-    expect(messages(client.events).some((message) => message.kind === "error" && message.text === "navigation failed")).toBe(false);
+    expect(
+      messages(client.events).some((message) => message.kind === "error" && message.text === "navigation failed"),
+    ).toBe(false);
     const answered = client.events.length;
     client.send(`AUTH 0 basic ${AUTH_USER}:${AUTH_PASSWORD}`);
     await waitSwatch(client, answered, [0, 0, 255, 255]);
-    expect(messages(client.events).some((message) => message.kind === "error" && message.text === "navigation failed")).toBe(false);
+    expect(
+      messages(client.events).some((message) => message.kind === "error" && message.text === "navigation failed"),
+    ).toBe(false);
   } finally {
     client.close();
   }
@@ -313,7 +321,9 @@ test("signs in from the web client", async () => {
     await page.waitForFunction((realm) => {
       const dialog = document.querySelector("#auth") as HTMLDialogElement | null;
       const user = document.querySelector("#auth-user") as HTMLInputElement | null;
-      return Boolean(dialog?.open && user && !user.disabled && document.querySelector("#auth-realm")?.textContent === realm);
+      return Boolean(
+        dialog?.open && user && !user.disabled && document.querySelector("#auth-realm")?.textContent === realm,
+      );
     }, AUTH_REALM);
     expect(await page.getAttribute("#auth-pass", "type")).toBe("password");
     await page.fill("#auth-user", AUTH_USER);
@@ -357,7 +367,9 @@ test("shows the signed-in page after clicking Auth when updates are off", async 
     await page.waitForFunction((realm) => {
       const dialog = document.querySelector("#auth") as HTMLDialogElement | null;
       const user = document.querySelector("#auth-user") as HTMLInputElement | null;
-      return Boolean(dialog?.open && user && !user.disabled && document.querySelector("#auth-realm")?.textContent === realm);
+      return Boolean(
+        dialog?.open && user && !user.disabled && document.querySelector("#auth-realm")?.textContent === realm,
+      );
     }, AUTH_REALM);
     await page.fill("#auth-user", AUTH_USER);
     await page.fill("#auth-pass", AUTH_PASSWORD);
@@ -380,24 +392,34 @@ test("Basic credentials follow document origins across redirects and stay off su
   const seen: [string, string | null][] = [];
   const secret = "member:two: words";
   const header = basicHeader(secret);
-  const target = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
-    seen.push([new URL(req.url).pathname, req.headers.get("authorization")]);
-    return new Response("done");
-  } });
-  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
-    const path = new URL(req.url).pathname;
-    const auth = req.headers.get("authorization");
-    seen.push([path, auth]);
-    if (path === "/leave") return Response.redirect(new URL("/final", target.url));
-    if (auth !== header || path === "/reject") {
-      return new Response("denied", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Other site"' } });
-    }
-    return new Response('<img src="/asset">', { headers: { "Content-Type": "text/html" } });
-  } });
+  const target = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      seen.push([new URL(req.url).pathname, req.headers.get("authorization")]);
+      return new Response("done");
+    },
+  });
+  const site = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      const auth = req.headers.get("authorization");
+      seen.push([path, auth]);
+      if (path === "/leave") return Response.redirect(new URL("/final", target.url));
+      if (auth !== header || path === "/reject") {
+        return new Response("denied", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Other site"' } });
+      }
+      return new Response('<img src="/asset">', { headers: { "Content-Type": "text/html" } });
+    },
+  });
   try {
     await handshake(client);
-    const loaded = (path: string) => client.waitFor(() => messages(client.events).some(
-      (m) => m.kind === "status" && !m.loading && m.url.endsWith(path)));
+    const loaded = (path: string) =>
+      client.waitFor(() =>
+        messages(client.events).some((m) => m.kind === "status" && !m.loading && m.url.endsWith(path)),
+      );
     client.send(`NAV 0 ${site.url}private`);
     expect((await waitAuth(client, 0)).realm).toBe("Other site");
     client.send(`AUTH 0 basic ${secret}`);
@@ -407,8 +429,12 @@ test("Basic credentials follow document origins across redirects and stay off su
     client.send(`NAV 0 ${site.url}reject`);
     await loaded("/reject");
     expect(seen.filter(([path]) => path !== "/favicon.ico")).toEqual([
-      ["/private", null], ["/private", header], ["/asset", null],
-      ["/leave", header], ["/final", null], ["/reject", header],
+      ["/private", null],
+      ["/private", header],
+      ["/asset", null],
+      ["/leave", header],
+      ["/final", null],
+      ["/reject", header],
     ]);
     const since = client.events.length;
     client.send(`NAV 0 ${site.url}again`);

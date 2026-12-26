@@ -60,25 +60,31 @@ function reachableHost(bindHost: string): string {
   return bindHost;
 }
 
+// Bun types every HTML import as HTMLBundle, even with the text loader.
+function htmlText(value: unknown): string {
+  if (typeof value !== "string") throw new TypeError("Expected HTML loaded as text");
+  return value;
+}
+
 const assets = {
-  html: clientHtml,
+  html: htmlText(clientHtml),
   css: clientCss,
   js: browserClientSource(),
 };
 
 const pages: Record<string, string> = {
-  "/tests": testsHtml,
-  "/tests/fixture": fixtureHtml,
-  "/tests/forms": formsHtml,
-  "/tests/pointer": pointerHtml,
-  "/tests/search": searchHtml,
-  "/tests/settle": settleHtml,
-  "/tests/updates": updatesHtml,
-  "/tests/upload": uploadHtml,
-  "/tests/download": downloadPage,
-  "/tests/popup": popupHtml,
-  "/tests/popup-child": popupChildHtml,
-  "/tests/ua": uaHtml,
+  "/tests": htmlText(testsHtml),
+  "/tests/fixture": htmlText(fixtureHtml),
+  "/tests/forms": htmlText(formsHtml),
+  "/tests/pointer": htmlText(pointerHtml),
+  "/tests/search": htmlText(searchHtml),
+  "/tests/settle": htmlText(settleHtml),
+  "/tests/updates": htmlText(updatesHtml),
+  "/tests/upload": htmlText(uploadHtml),
+  "/tests/download": htmlText(downloadPage),
+  "/tests/popup": htmlText(popupHtml),
+  "/tests/popup-child": htmlText(popupChildHtml),
+  "/tests/ua": htmlText(uaHtml),
 };
 
 function html(body: string, contentType: string): Response {
@@ -95,8 +101,12 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
   const { trustedProxy, publicOrigin } = options;
   if (trustedProxy !== undefined || publicOrigin !== undefined) {
     if (!trustedProxy || !isIP(trustedProxy)) throw new Error("PRP_TRUSTED_PROXY must be a proxy IP address");
-    if (!publicOrigin || !URL.canParse(publicOrigin) || !/^https?:\/\//.test(publicOrigin)
-      || new URL(publicOrigin).origin !== publicOrigin) {
+    if (
+      !publicOrigin ||
+      !URL.canParse(publicOrigin) ||
+      !/^https?:\/\//.test(publicOrigin) ||
+      new URL(publicOrigin).origin !== publicOrigin
+    ) {
       throw new Error("PRP_PUBLIC_ORIGIN must be a canonical HTTP(S) origin without a trailing slash");
     }
   }
@@ -131,8 +141,10 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         }
         const originHeader = req.headers.get("origin");
         const expected = publicOrigin ?? `http://${url.host}`;
-        if ((trustedProxy && server.requestIP(req)?.address !== trustedProxy)
-          || (originHeader !== null && originHeader !== expected)) {
+        if (
+          (trustedProxy && server.requestIP(req)?.address !== trustedProxy) ||
+          (originHeader !== null && originHeader !== expected)
+        ) {
           return new Response("forbidden", { status: 403 });
         }
         const data: SocketData = {};
@@ -184,7 +196,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       idleTimeout: 120,
       maxPayloadLength: 1024 * 1024,
       open(ws) {
-        const origin = publicOrigin ?? `http://${originHost}:${server.port}`;
+        const origin = publicOrigin ?? listenerOrigin;
         const outbound = new Outbound(ws);
         const session = new PrpSession(
           outbound,
@@ -224,11 +236,17 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     },
   });
 
-  const origin = `http://${originHost}:${server.port}`;
+  const port = server.port;
+  if (port === undefined) {
+    server.stop(true);
+    if (ownsPool) await pool.stop();
+    throw new Error("PRP requires a TCP listener");
+  }
+  const listenerOrigin = `http://${originHost}:${port}`;
   return {
-    port: server.port,
+    port,
     hostname,
-    origin,
+    origin: listenerOrigin,
     pool,
     async stop() {
       await Promise.all([...sessions].map((session) => session.shutdown("server stopping")));

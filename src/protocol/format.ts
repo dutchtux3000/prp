@@ -37,12 +37,7 @@ export function formatHistory(pageId: number, canBack: number, canForward: numbe
   return line("HISTORY", [pageId, canBack, canForward]);
 }
 
-export function formatSize(
-  pageId: number,
-  contentWidth: number,
-  contentHeight: number,
-  scrollable: number,
-): string {
+export function formatSize(pageId: number, contentWidth: number, contentHeight: number, scrollable: number): string {
   return line("SIZE", [pageId, contentWidth, contentHeight, scrollable]);
 }
 

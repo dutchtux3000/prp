@@ -19,7 +19,10 @@ function newGrantId(): string {
 }
 
 export function safeFilename(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(0, 120);
+  const cleaned = name
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .replace(/^\.+/, "")
+    .slice(0, 120);
   return cleaned.length > 0 ? cleaned : "download";
 }
 
@@ -131,7 +134,14 @@ export async function downloadResponse(
     failClient = () => {};
     stop(false);
   });
-  return new Response(Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>, {
+  // Node and DOM stream declarations differ. Check the actual Bun stream
+  // before passing it to fetch without buffering the download.
+  const body = Readable.toWeb(nodeStream);
+  if (!(body instanceof ReadableStream)) {
+    stopStream();
+    throw new TypeError("Expected a web stream for the download");
+  }
+  return new Response(body, {
     headers: attachment(grant.filename),
   });
 }

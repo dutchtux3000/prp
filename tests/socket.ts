@@ -61,9 +61,7 @@ export class PrpClient {
     } else if (data instanceof ArrayBuffer) {
       this.events.push(...this.assembler.pushBinary(new Uint8Array(data)));
     } else if (ArrayBuffer.isView(data)) {
-      this.events.push(
-        ...this.assembler.pushBinary(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)),
-      );
+      this.events.push(...this.assembler.pushBinary(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)));
     } else if (data instanceof Blob) {
       this.events.push(...this.assembler.pushBinary(new Uint8Array(await data.arrayBuffer())));
     }
