@@ -174,10 +174,10 @@ function parseSchemeTail(rest: string): { pageId: number; scheme: string; text: 
 }
 
 function parseNav(rest: string): ClientMessage {
-  const tokens = splitTokens(rest);
-  const pageId = pageIdOf(tokens?.[0] ?? "");
-  const url = tokens?.[1] ?? "";
-  if (tokens === null || pageId === null || url.length === 0) return invalid("NAV", "invalid NAV");
+  const space = rest.indexOf(" ");
+  const pageId = pageIdOf(rest.slice(0, space));
+  const url = rest.slice(space + 1).trim();
+  if (space < 1 || pageId === null || !url) return invalid("NAV", "invalid NAV");
   return { kind: "nav", pageId, url };
 }
 

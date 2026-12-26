@@ -1,6 +1,5 @@
 import { InboundAssembler } from "../protocol/assemble";
 import type { Area, InboundEvent, ServerMessage } from "../protocol/messages";
-import { locationTarget } from "./location";
 
 const DISPLAY_SCALE = 1;
 let viewWidth = 1024;
@@ -1551,11 +1550,8 @@ testsButton.addEventListener("click", () => {
 });
 navForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const target = locationTarget(urlInput.value);
-  if (!ready || !target) {
-    if (urlInput.value.trim().length > 0) setStatus("url is not valid");
-    return;
-  }
+  const target = urlInput.value.trim();
+  if (!ready || !target) return;
   const page = currentPage();
   if (page) resetScroll(page);
   urlInput.value = target;

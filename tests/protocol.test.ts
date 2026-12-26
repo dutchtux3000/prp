@@ -12,6 +12,8 @@ import { decodePng, rgba } from "./png";
 import { testPng } from "../src/server/test-image";
 
 test("parses the client offer and preserves free text", () => {
+  expect(parseClientLine("NAV 2 red  & blue")).toEqual({ kind: "nav", pageId: 2, url: "red  & blue" });
+  expect(parseClientLine("NAV 2  ")).toMatchObject({ kind: "invalid" });
   expect(parseClientLine("HELLO 1 1024 768")).toEqual({
     kind: "hello",
     version: 1,

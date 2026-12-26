@@ -176,7 +176,7 @@ The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `mu
 | Choose the palette and dither | `PREFER colors` and `PREFER dither` |
 | Choose JPEG quality | `PREFER quality` |
 | Open an `http` or `https` address | `NAV` |
-| Open words that are not an address | The client turns the words into an `http` or `https` URL and sends `NAV` |
+| Open words that are not an address | `NAV` with the search text |
 | Back, and forward through history | `BACK`, `FORWARD` |
 | Reload the document | `RELOAD` |
 | Take a new picture of the loaded page | `REFRESH` |
@@ -260,7 +260,7 @@ PAGE page_id url
 **Client → Server**
 
 ```
-NAV page_id url
+NAV page_id target
 BACK page_id
 FORWARD page_id
 RELOAD page_id
@@ -274,6 +274,8 @@ TITLE page_id text
 HISTORY page_id can_back can_forward
 ```
 
+- The `NAV` target is the nonempty remainder of the line and may contain spaces. The server opens HTTP(S) URLs, `about:blank`, and paths relative to the PRP origin. It rejects other schemes and embedded credentials.
+- The server supplies a scheme for bare hosts such as `example.com/docs` and `localhost:8080`. It sends plain words to its configured search engine. `STATUS` reports the resolved URL.
 - `loading` is `0` or `1`.
 - `TITLE` text may contain spaces (remainder of the line).
 - `can_back` / `can_forward` are `0` or `1`.

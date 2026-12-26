@@ -34,8 +34,11 @@ import { ResumeRegistry, type ResumedPage } from "./resume";
 import { UploadRegistry } from "./uploads";
 import type { Outbound } from "./outbound";
 import { colorCount, ditherMode, IMPLEMENTED_FORMATS, isFrameFormat, jpegQuality, probeImage, transcodePng, type FrameFormat } from "./codec";
+import { resolveNavigation } from "./location";
 import { prefsForSession } from "./levels";
 import { cropRgba, decodePng, dirtyRect, encodePng } from "./png";
+
+export { resolveNavigation };
 
 const KNOWN_PREFS = new Set(["format", "colors", "quality", "dither", "scale", "updates", "newpage"]);
 const MAX_LINE = 65_536;
@@ -73,19 +76,6 @@ function viewportError(width: number, height: number, scale: number | undefined)
   if (width < 1 || height < 1 || width > 1920 || height > 1080) return "viewport is out of range";
   if (scale !== undefined && !(scale > 0 && scale <= 4)) return "scale is out of range";
   return null;
-}
-
-export function resolveNavigation(raw: string, origin: string): string | null {
-  if (raw === "about:blank") return raw;
-  let url: URL;
-  try {
-    url = new URL(raw, origin);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (url.username || url.password) return null;
-  return url.href;
 }
 
 export class PrpSession {
@@ -150,6 +140,7 @@ export class PrpSession {
     private readonly uploads: UploadRegistry,
     private readonly registry: ResumeRegistry,
     private readonly loadDelayMs: number,
+    private readonly searchPrefix: string,
     private readonly onClosed: () => void,
   ) {}
 
@@ -780,7 +771,7 @@ export class PrpSession {
 
   private async navigate(pageId: number, raw: string): Promise<void> {
     if (!this.remote || !this.pages.has(pageId)) return;
-    const url = resolveNavigation(raw, this.origin);
+    const url = resolveNavigation(raw, this.origin, this.searchPrefix);
     if (!url) {
       this.send(formatError("navigation url is not allowed", pageId));
       return;

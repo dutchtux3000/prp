@@ -1,4 +1,5 @@
 import { authResponse } from "./auth";
+import { searchPrefix } from "./location";
 import { BrowserPool } from "./browser";
 import { browserClientSource } from "./client-bundle.ts" with { type: "macro" };
 import { downloadResponse, DownloadRegistry } from "./downloads";
@@ -32,6 +33,7 @@ export type ServerOptions = {
   handshakeTimeoutMs?: number;
   resumeTtlMs?: number;
   loadDelayMs?: number;
+  searchEngine?: string;
   pool?: BrowserPool;
 };
 
@@ -87,6 +89,7 @@ function html(body: string, contentType: string): Response {
 
 export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
   assertPinnedRuntime();
+  const search = searchPrefix(options.searchEngine);
   const pool = options.pool ?? new BrowserPool();
   const ownsPool = options.pool === undefined;
   if (ownsPool) await pool.start();
@@ -181,6 +184,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           uploads,
           registry,
           loadDelayMs,
+          search,
           () => {
             sessions.delete(session);
           },

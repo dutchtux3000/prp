@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium } from "playwright";
-import { locationTarget } from "../src/client/location";
 import type { InboundEvent } from "../src/protocol/messages";
 import { prefsForSession, sessionLevel } from "../src/server/levels";
 import { startServer, type RunningServer } from "../src/server/serve";
@@ -46,16 +45,6 @@ test("level 1 keeps picture preferences and drops update and popup preferences",
   expect(prefsForSession(["scroll", "updates"], prefers).has("newpage")).toBe(false);
   expect(prefsForSession(["scroll", "newpage"], prefers).get("newpage")).toBe("block");
   expect(prefsForSession(["scroll", "search"], prefers).has("updates")).toBe(false);
-});
-
-test("words become a search address and a path stays a path", () => {
-  expect(locationTarget("  https://example.com/a ")).toBe("https://example.com/a");
-  expect(locationTarget("/tests")).toBe("/tests");
-  expect(locationTarget("about:blank")).toBe("about:blank");
-  expect(locationTarget("hello world")).toBe("https://duckduckgo.com/search?q=hello%20world");
-  expect(locationTarget("a")).toBeNull();
-  expect(locationTarget("http://example.com/a b")).toBeNull();
-  expect(locationTarget("")).toBeNull();
 });
 
 function messages(events: InboundEvent[]) {
@@ -230,3 +219,34 @@ test("the web client switches level and the server follows that level", async ()
     await browser.close();
   }
 }, 40_000);
+
+test("the web client sends words and bare addresses for the server to resolve", async () => {
+  const local = await startServer({
+    pool: server.pool,
+    loadDelayMs: 0,
+    searchEngine: server.origin + "/tests/search?term=",
+  });
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(local.origin);
+    await page.waitForSelector("#go:enabled");
+    for (const [input, path] of [
+      ["red  & blue", "/tests/search?term=red%20%20%26%20blue"],
+      [server.origin.slice("http://".length) + "/tests/fixture", "/tests/fixture"],
+    ]) {
+      await page.fill("#url", input);
+      await page.press("#url", "Enter");
+      await page.waitForFunction((url) => {
+        const lines = document.querySelectorAll('#network-log li[data-dir="in"] .body');
+        return [...lines].some((line) => line.textContent === "STATUS 0 0 " + url);
+      }, server.origin + path);
+      expect(await page.inputValue("#url")).toBe(server.origin + path);
+      const sent = await page.locator('#network-log li[data-dir="out"] .body').allTextContents();
+      expect(sent).toContain("NAV 0 " + input);
+    }
+  } finally {
+    await browser.close();
+    await local.stop();
+  }
+}, 20_000);
