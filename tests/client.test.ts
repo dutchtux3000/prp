@@ -106,6 +106,22 @@ test("uses negotiated formats and ignores features the server did not accept", a
   }
 }, 20_000);
 
+test("adopts a reported scroll position without sending SCROLL", async () => {
+  const page = await browser.newPage();
+  try {
+    const { send } = await mockSession(page, "scroll");
+    send("SIZE 0 1024 2000 1 0 400");
+    await page.waitForFunction(() => document.querySelector("#scroll-y")?.getAttribute("aria-valuenow") === "400");
+    expect(await page.locator("#scroll-y").isHidden()).toBe(false);
+    expect((await outbound(page)).some((line) => line.startsWith("SCROLL "))).toBe(false);
+    send("SIZE 0 1024 768 1");
+    await page.waitForFunction(() => document.querySelector("#scroll-y")?.getAttribute("aria-valuenow") === "0");
+    expect(await outbound(page)).toContain("SCROLL 0 0 0");
+  } finally {
+    await page.close();
+  }
+}, 20_000);
+
 test("queues sign-in requests and removes challenges for closed pages", async () => {
   const page = await browser.newPage();
   try {

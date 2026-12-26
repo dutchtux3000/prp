@@ -2,7 +2,7 @@
 title: Page Render Protocol (PRP)
 version: 1
 status: Draft
-date: 2026-12-24
+date: 2026-12-26
 ---
 
 # Page Render Protocol (PRP)
@@ -22,7 +22,7 @@ PRP provides a remote-browser session in which:
 
 - A session may contain multiple pages (tabs or windows).
 - Each page has its own viewport size.
-- The client controls scroll position and receives only the visible portion of each page.
+- The client sets the scroll position and receives only the visible portion of each page. A snapshot reports the scroll position the browser is showing.
 - Image format, color depth, update behaviour, and other options are negotiated.
 - Binary transfers (images) use WebSocket binary frames. Downloads and uploads use HTTP(S) streams whose lifetime is tied to the WebSocket session.
 - A client may implement Level 1, and it may add any part of Level 2. Both are version 1. Section 6.6 defines them.
@@ -118,7 +118,7 @@ Features are short tokens. Both sides advertise support; only the intersection i
 
 | Feature    | Meaning                                      |
 |------------|----------------------------------------------|
-| `scroll`   | Client-driven scrolling and `SIZE`           |
+| `scroll`   | Scrolling and `SIZE`, including the snapshot scroll position |
 | `multipage`| Multiple pages                               |
 | `partial`  | Partial frame updates                        |
 | `resume`   | Session resumption                           |
@@ -192,13 +192,13 @@ The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `mu
 | Type a string | `TYPE` |
 | Backspace, or Enter | `KEY backspace`, `KEY enter` |
 | See whether the keyboard is in a field | `FOCUS` |
-| See the size of the page | `SIZE` |
+| See the size and scroll position of the page | `SIZE` |
 | Take a file the page downloads | `DOWNLOAD` |
 | Time a sample image | `TEST` |
 | Leave | `QUIT` |
 
 - `CLICK page_id x y` is the left button and count 1. The point may lie on a scrollbar drawn in the viewport.
-- Page up and page down send `SCROLL`. `scroll_y` moves by the viewport height from the position the client last sent, and `scroll_x` stays the same. The first position is `0 0`. `KEY pageup` and `KEY pagedown` do not move the page. The server ignores `KEY` and `TYPE` when the latest `FOCUS` for that page is `none`.
+- Page up and page down send `SCROLL`. `scroll_y` moves by the viewport height from the position the client is showing, and `scroll_x` stays the same. The first position is `0 0`. `KEY pageup` and `KEY pagedown` do not move the page. The server ignores `KEY` and `TYPE` when the latest `FOCUS` for that page is `none`.
 - `FOCUS page_id none` means the keyboard is not in a field. `FOCUS page_id area_id` means it is. The area id matches an `AREA` on that page. A Level 1 client does not need the area's type.
 - When the server applies `TYPE` or `KEY`, it sends a snapshot.
 - The client reads a long page by sending `SCROLL` and receiving a `FRAME` of the viewport. Width and height stay positive. The server sends only content that intersects the viewport.
@@ -316,10 +316,12 @@ SCROLL page_id scroll_x scroll_y
 **Server → Client**
 
 ```
-SIZE page_id content_width content_height scrollable
+SIZE page_id content_width content_height scrollable [scroll_x scroll_y]
 ```
 
 - `scrollable` is `1` if the content is larger than the viewport in at least one dimension, otherwise `0`.
+- `scroll_x` and `scroll_y` are the document scroll offsets, in CSS pixels, of the viewport in this snapshot. They are optional and appear together. The reference server always sends both. Each is a non-negative integer, clamped to the document bounds the same way as `SCROLL`. Omit both, or send both. A receiver ignores a single extra field. When both fields are present, each MUST be a non-negative integer; otherwise the line is invalid. Further fields are ignored.
+- A client that reads the offsets replaces its scroll position for that page. It does not send `SCROLL` for that update. The next `SCROLL` starts from the reported position. A `SIZE` line without offsets leaves the client's position in place, except when the new content size clamps it.
 - Optional `scale` sets the session zoom. `1` is normal size. `2` draws every page twice as large inside its current viewport. Width and height do not change, and the frame has one pixel per viewport pixel.
 - Coordinates in `FRAME`, `MAP`, and `AREA` are relative to the current viewport of that page.
 - The server MUST only transmit content that intersects the current viewport.
@@ -600,7 +602,7 @@ NAV 0 https://example.com/
 STATUS 0 1 https://example.com/
 TITLE 0 Example Domain
 HISTORY 0 1 0
-SIZE 0 1024 2400 1
+SIZE 0 1024 2400 1 0 0
 FRAME 0 png 1024 768 58234
 <binary image>
 MAP 0 2
@@ -699,7 +701,7 @@ If a binary payload is missing, unexpected or the wrong length, discard the pend
 - A full frame replaces the picture. A patch at `(x, y)` replaces only that rectangle. Check that the entire rectangle fits before drawing. Continue updating background pages. Preserve the picture when a snapshot omits `FRAME`.
 - The reference snapshot order is `TITLE`, `HISTORY`, optional `SIZE`, image messages if any, `MAP` and its areas, `FOCUS`, then `STATUS` with loading 0. Keep reading after `FRAME`. Several commands have no snapshot or acknowledgement.
 - For a scaled display, subtract the displayed image's top-left position from the pointer position. Multiply each coordinate by the corresponding viewport dimension divided by the displayed image dimension and round down. Exclude letterboxing. Do not apply session zoom a second time.
-- `SCROLL` takes absolute offsets. The reference server clamps them to the document bounds. `SIZE` gives content dimensions and a scrollable flag, with no current offset. Track the last requested position locally.
+- `SCROLL` takes absolute offsets. The reference server clamps them to the document bounds. When `SIZE` includes `scroll_x` and `scroll_y`, those offsets are the position shown in that snapshot. Apply them locally and do not send them back as `SCROLL`. A `SIZE` line without offsets leaves the last local position in place, except when the new content size clamps it.
 - Treat session ids and transfer URLs as secrets. Resolve relative transfers against the PRP HTTP(S) origin, independent of the page being viewed. Keep the socket open until the HTTP transfer finishes.
 
 ### 26. Complete Protocol Examples
@@ -723,7 +725,7 @@ S FORMATS png
 S PAGE 0 about:blank
 S TITLE 0
 S HISTORY 0 0 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S FRAME 0 png 320 240 2082
 S [binary 2082 bytes]
 S MAP 0 0
@@ -733,7 +735,7 @@ C NAV 0 /tests/fixture
 S STATUS 0 1 http://127.0.0.1:4173/tests/fixture
 S TITLE 0 PRP Fixture
 S HISTORY 0 1 0
-S SIZE 0 320 400 1
+S SIZE 0 320 400 1 0 0
 S FRAME 0 png 320 240 2947
 S [binary 2947 bytes]
 S MAP 0 2
@@ -744,7 +746,7 @@ S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
 C CLICK 0 160 132
 S TITLE 0 PRP Fixture
 S HISTORY 0 1 0
-S SIZE 0 320 400 1
+S SIZE 0 320 400 1 0 0
 S FRAME 0 png 320 240 3099
 S [binary 3099 bytes]
 S MAP 0 2
@@ -755,7 +757,7 @@ S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
 C TYPE 0 ab
 S TITLE 0 PRP Fixture
 S HISTORY 0 1 0
-S SIZE 0 320 400 1
+S SIZE 0 320 400 1 0 0
 S FRAME 0 png 320 240 3473
 S [binary 3473 bytes]
 S MAP 0 2
@@ -781,7 +783,7 @@ S FORMATS png
 S PAGE 0 about:blank
 S TITLE 0
 S HISTORY 0 0 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S FRAME 0 png 320 240 2082
 S [binary 2082 bytes]
 S MAP 0 0
@@ -791,7 +793,7 @@ C NAV 0 /tests/fixture
 S STATUS 0 1 http://127.0.0.1:4173/tests/fixture
 S TITLE 0 PRP Fixture
 S HISTORY 0 1 0
-S SIZE 0 320 400 1
+S SIZE 0 320 400 1 0 0
 S FRAME 0 png 320 240 2947
 S [binary 2947 bytes]
 S MAP 0 2
@@ -802,7 +804,7 @@ S STATUS 0 0 http://127.0.0.1:4173/tests/fixture
 C CLICK 0 160 102
 S TITLE 0 PRP Fixture
 S HISTORY 0 1 0
-S SIZE 0 320 400 1
+S SIZE 0 320 400 1 0 0
 S FRAME 0 png 230 152 1218 90 88
 S [binary 1218 bytes]
 S MAP 0 2
@@ -828,7 +830,7 @@ S PAGES 1
 S PAGE 0 http://127.0.0.1:4173/tests/fixture
 S TITLE 0 PRP Fixture
 S HISTORY 0 1 0
-S SIZE 0 320 400 1
+S SIZE 0 320 400 1 0 0
 S FRAME 0 png 320 240 2957
 S [binary 2957 bytes]
 S MAP 0 2
@@ -842,7 +844,7 @@ S AUTHREQ 0 basic PRP Lab. User ada. Password secret prp
 C AUTH 0 basic ada:secret prp
 S TITLE 0 PRP Auth
 S HISTORY 0 1 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S FRAME 0 png 320 240 5825
 S [binary 5825 bytes]
 S MAP 0 0
@@ -860,7 +862,7 @@ C NAV 0 /tests/download
 S STATUS 0 1 http://127.0.0.1:4173/tests/download
 S TITLE 0 Downloads
 S HISTORY 0 1 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S FRAME 0 png 140 74 1080 10 10
 S [binary 1080 bytes]
 S MAP 0 2
@@ -874,7 +876,7 @@ H GET /transfers/download/c0568a26afa92de3270e6bd43cdfad18
 H 200 "hello prp\n"
 S TITLE 0 Downloads
 S HISTORY 0 1 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S MAP 0 2
 S AREA 0 0 10 10 140 32 a http://127.0.0.1:4173/files/hello.txt
 S AREA 0 1 10 52 140 32 a http://127.0.0.1:4173/files/slow/none
@@ -884,7 +886,7 @@ C NAV 0 /tests/upload
 S STATUS 0 1 http://127.0.0.1:4173/tests/upload
 S TITLE 0 PRP Upload
 S HISTORY 0 1 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S FRAME 0 png 275 84 2425 0 0
 S [binary 2425 bytes]
 S MAP 0 1
@@ -897,7 +899,7 @@ H POST /transfers/upload/78531c6fdb0cb9f270663bee2107c569
 H 204 ""
 S TITLE 0 PRP Upload
 S HISTORY 0 1 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S FRAME 0 png 275 80 1976 0 0
 S [binary 1976 bytes]
 S MAP 0 1
@@ -906,7 +908,7 @@ S FOCUS 0 none
 S STATUS 0 0 http://127.0.0.1:4173/tests/upload
 S TITLE 0 PRP Upload
 S HISTORY 0 1 0
-S SIZE 0 320 240 0
+S SIZE 0 320 240 0 0 0
 S MAP 0 1
 S AREA 0 0 100 20 180 32 file
 S FOCUS 0 none
@@ -934,7 +936,8 @@ Use this checklist for interoperability testing. Record the server version, offe
 - [ ] Send one LF-terminated line per text message. Handle a title containing spaces, an empty title and an unknown command without losing the next message.
 - [ ] Follow section 26.1 through navigation. Display the initial frame and then the fixture. Verify red at (40, 40), green at (280, 40), blue at (40, 200) and yellow at (280, 200) before typing.
 - [ ] Click the field, wait for focus and type `ab`. Check that (280, 40) turns black. Send `KEY 0 backspace` while focused. With focus `none`, avoid sending text.
-- [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta. Return to the top with `SCROLL 0 0 0`.
+- [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta and that the following `SIZE` reports `scroll_y` 160. Return to the top with `SCROLL 0 0 0`.
+- [ ] Open a document that scrolls itself, such as a fragment link. Show the position from `SIZE`. Do not send `SCROLL` until the user moves.
 - [ ] Send `VIEW 0 640 480 1` and verify the full frame dimensions. Navigate to `/tests`, then exercise `BACK 0`, `FORWARD 0`, `RELOAD 0` and `REFRESH 0`. Check the URL and history flags.
 - [ ] For each negotiated format, decode its 1 × 1 `TEST` response without changing the displayed page. Check download handling with the first transfer in section 26.4.
 - [ ] Simulate a truncated image and an unexpected binary message. Verify safe recovery. Exercise section 26.5, answer an incoming `PING` and end a live session with `QUIT`.

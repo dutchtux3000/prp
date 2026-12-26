@@ -161,6 +161,8 @@ export type Capture = {
   contentWidth: number;
   contentHeight: number;
   scrollable: number;
+  scrollX: number;
+  scrollY: number;
   png: Uint8Array;
   width: number;
   height: number;
@@ -172,6 +174,8 @@ type PageModel = {
   contentWidth: number;
   contentHeight: number;
   scrollable: number;
+  scrollX: number;
+  scrollY: number;
   areas: MappedArea[];
   focus: number | "none";
 };
@@ -625,6 +629,8 @@ export class RemoteSession {
       contentWidth: model.contentWidth,
       contentHeight: model.contentHeight,
       scrollable: model.scrollable,
+      scrollX: model.scrollX,
+      scrollY: model.scrollY,
       png,
       width: size.width,
       height: size.height,
@@ -954,6 +960,11 @@ export class RemoteSession {
       const contentWidth = Math.max(0, Math.round(root.scrollWidth));
       const contentHeight = Math.max(0, Math.round(root.scrollHeight));
       const scrollable = contentWidth > viewportWidth || contentHeight > viewportHeight ? 1 : 0;
+      // Same integers the client uses: rounded content size minus the viewport.
+      const maxX = Math.max(0, contentWidth - Math.round(viewportWidth));
+      const maxY = Math.max(0, contentHeight - Math.round(viewportHeight));
+      const scrollX = Math.min(maxX, Math.max(0, Math.round(window.scrollX)));
+      const scrollY = Math.min(maxY, Math.max(0, Math.round(window.scrollY)));
       const areaType = (node: Element): string => {
         if (node instanceof HTMLAnchorElement) return "a";
         if (node instanceof HTMLTextAreaElement) return "textarea";
@@ -1020,7 +1031,7 @@ export class RemoteSession {
           node.isContentEditable;
         if (node === active && textEntry) focus = id;
       }
-      return { contentWidth, contentHeight, scrollable, areas, focus };
+      return { contentWidth, contentHeight, scrollable, scrollX, scrollY, areas, focus };
     });
   }
 }

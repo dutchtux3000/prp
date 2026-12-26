@@ -1279,10 +1279,22 @@ function onServerMessage(message: ServerMessage): void {
       if (!page) break;
       page.contentWidth = message.contentWidth;
       page.contentHeight = message.contentHeight;
+      const reportedX = message.scrollX;
+      const reportedY = message.scrollY;
+      const reported = reportedX !== undefined && reportedY !== undefined;
+      if (reported) {
+        page.scrollX = reportedX;
+        page.scrollY = reportedY;
+      }
       const beforeX = Math.round(page.scrollX);
       const beforeY = Math.round(page.scrollY);
       setScroll(page, page.scrollX, page.scrollY, false);
-      if (Math.round(page.scrollX) !== beforeX || Math.round(page.scrollY) !== beforeY) commitScroll(page);
+      if (reported) {
+        // The picture already shows this position. Echoing SCROLL would move the page again.
+        page.sentScroll = `SCROLL ${page.id} ${Math.round(page.scrollX)} ${Math.round(page.scrollY)}`;
+      } else if (Math.round(page.scrollX) !== beforeX || Math.round(page.scrollY) !== beforeY) {
+        commitScroll(page);
+      }
       break;
     }
     case "focus": {

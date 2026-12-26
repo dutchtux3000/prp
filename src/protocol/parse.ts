@@ -455,10 +455,22 @@ function parseSize(rest: string): ServerMessage {
   const contentWidth = parseUint(tokens?.[1] ?? "");
   const contentHeight = parseUint(tokens?.[2] ?? "");
   const scrollable = bit(tokens?.[3] ?? "");
-  if (tokens === null || pageId === null || contentWidth === null || contentHeight === null || scrollable === null) {
+  if (
+    tokens === null ||
+    tokens.length < 4 ||
+    pageId === null ||
+    contentWidth === null ||
+    contentHeight === null ||
+    scrollable === null
+  ) {
     return invalidServer("SIZE", "invalid SIZE");
   }
-  return { kind: "size", pageId, contentWidth, contentHeight, scrollable };
+  // A lone extra field stays ignorable. The scroll offsets are a pair.
+  if (tokens.length < 6) return { kind: "size", pageId, contentWidth, contentHeight, scrollable };
+  const scrollX = parseUint(tokens[4] ?? "");
+  const scrollY = parseUint(tokens[5] ?? "");
+  if (scrollX === null || scrollY === null) return invalidServer("SIZE", "invalid SIZE");
+  return { kind: "size", pageId, contentWidth, contentHeight, scrollable, scrollX, scrollY };
 }
 
 function parseFrame(rest: string): ServerMessage {

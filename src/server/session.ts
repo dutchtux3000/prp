@@ -963,7 +963,16 @@ export class PrpSession {
     this.send(formatTitle(pageId, snap.title));
     this.send(formatHistory(pageId, snap.canBack, snap.canForward));
     if (this.scroll) {
-      this.send(formatSize(pageId, snap.contentWidth, snap.contentHeight, snap.scrollable ? 1 : 0));
+      this.send(
+        formatSize(
+          pageId,
+          snap.contentWidth,
+          snap.contentHeight,
+          snap.scrollable ? 1 : 0,
+          snap.scrollX,
+          snap.scrollY,
+        ),
+      );
     }
     if (frame) this.outbound.pair(frame.header, frame.bytes);
     this.send(formatMap(pageId, snap.areas.length));

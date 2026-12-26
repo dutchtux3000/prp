@@ -1,7 +1,7 @@
 import { readWireLine } from "../src/protocol/line";
 import { expect, test } from "bun:test";
 import { InboundAssembler } from "../src/protocol/assemble";
-import { formatAuthReq, formatDownload, formatError, formatFrame, formatTitle } from "../src/protocol/format";
+import { formatAuthReq, formatDownload, formatError, formatFrame, formatSize, formatTitle } from "../src/protocol/format";
 import { parseClientLine, parseServerLine } from "../src/protocol/parse";
 import { decodePng, rgba } from "./png";
 import { testPng } from "../src/server/test-image";
@@ -219,6 +219,44 @@ test("parses server text, including spaced title and error text", () => {
     size: 0,
     url: "/transfers/download/" + "ab".repeat(16),
   });
+});
+
+test("parses SIZE with an optional scroll position", () => {
+  expect(parseServerLine("SIZE 0 320 800 1")).toEqual({
+    kind: "size",
+    pageId: 0,
+    contentWidth: 320,
+    contentHeight: 800,
+    scrollable: 1,
+  });
+  expect(parseServerLine("SIZE 0 320 800 1 9")).toEqual({
+    kind: "size",
+    pageId: 0,
+    contentWidth: 320,
+    contentHeight: 800,
+    scrollable: 1,
+  });
+  expect(parseServerLine("SIZE 0 320 800 1 0 400 extra")).toEqual({
+    kind: "size",
+    pageId: 0,
+    contentWidth: 320,
+    contentHeight: 800,
+    scrollable: 1,
+    scrollX: 0,
+    scrollY: 400,
+  });
+  expect(parseServerLine(formatSize(0, 320, 800, 1, 0, 400).trim())).toEqual({
+    kind: "size",
+    pageId: 0,
+    contentWidth: 320,
+    contentHeight: 800,
+    scrollable: 1,
+    scrollX: 0,
+    scrollY: 400,
+  });
+  expect(formatSize(0, 320, 800, 1, 0, 400).trim()).toBe("SIZE 0 320 800 1 0 400");
+  expect(parseServerLine("SIZE 0 320 800 1 0 nope")).toMatchObject({ kind: "invalid" });
+  expect(parseServerLine("SIZE 0 320 800")).toMatchObject({ kind: "invalid" });
 });
 
 test("pairs a frame with its binary payload and rejects a short payload", () => {

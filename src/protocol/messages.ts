@@ -94,6 +94,8 @@ export type ServerMessage =
       contentWidth: number;
       contentHeight: number;
       scrollable: number;
+      scrollX?: number;
+      scrollY?: number;
     }
   | {
       kind: "frame";
