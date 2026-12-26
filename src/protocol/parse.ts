@@ -131,7 +131,7 @@ function parseNameList(kind: "features" | "formats", rest: string): ClientMessag
 
 function parsePrefer(rest: string): ClientMessage {
   const tokens = splitTokens(rest);
-  if (tokens === null || tokens.length < 2 || !isToken(tokens[0] ?? "") || !isToken(tokens[1] ?? "")) {
+  if (tokens === null || tokens.length < 2 || !isToken(tokens[0] ?? "") || !/^\S+$/.test(tokens[1] ?? "")) {
     return invalid("PREFER", "invalid PREFER");
   }
   return { kind: "prefer", key: tokens[0] ?? "", value: tokens[1] ?? "" };

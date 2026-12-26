@@ -33,10 +33,13 @@ import { DownloadRegistry } from "./downloads";
 import { ResumeRegistry, type ResumedPage } from "./resume";
 import { UploadRegistry } from "./uploads";
 import type { Outbound } from "./outbound";
-import { colorCount, ditherMode, IMPLEMENTED_FORMATS, isFrameFormat, jpegQuality, probeImage, transcodePng, type FrameFormat } from "./codec";
+import {
+  colorCount, ditherMode, encodePixels, framePixels, IMPLEMENTED_FORMATS,
+  isFrameFormat, jpegQuality, probeImage, transcodePng, type FrameFormat,
+} from "./codec";
 import { resolveNavigation } from "./location";
 import { prefsForSession } from "./levels";
-import { cropRgba, decodePng, dirtyRect, encodePng } from "./png";
+import { cropRgba, decodePng, dirtyRect } from "./png";
 
 export { resolveNavigation };
 
@@ -112,7 +115,8 @@ export class PrpSession {
   >();
   private updateInterval: number | null = null;
   private readonly baselines = new Map<number, { width: number; height: number; pixels: Uint8Array }>();
-  private busy = 0;
+  // Only pages covered by the current queued operation should suppress CHANGED.
+  private readonly busyPages = new Set<number>();
   private readonly updateTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly updateScheduled = new Set<number>();
   private readonly nextUpdateAt = new Map<number, number>();
@@ -205,14 +209,13 @@ export class PrpSession {
       this.dispatchHandshake(message);
       return;
     }
-    if (this.phase === "resuming") {
-      this.enqueue(async () => {
-        if (this.closed || this.phase !== "live") return;
-        this.dispatchLive(message);
-      });
+    // AUTH must unblock the document route even while navigation owns the queue.
+    if (message.kind === "auth" && this.phase === "live") {
+      void this.dispatchLive(message);
       return;
     }
-    this.dispatchLive(message);
+    // Validate page ids, limits and coordinates against the preceding command's result.
+    this.enqueue(() => this.dispatchLive(message));
   }
 
   private dispatchHandshake(message: ClientMessage): void {
@@ -221,9 +224,9 @@ export class PrpSession {
         this.failHandshake("duplicate HELLO");
         return;
       }
+      this.resumeId = message.sessionId ?? null;
       if (message.version !== 1) {
-        this.send(formatError("unsupported version"));
-        this.finish(1000, "unsupported version");
+        this.failHandshake("unsupported version");
         return;
       }
       const problem = viewportError(message.width, message.height, message.scale);
@@ -231,12 +234,9 @@ export class PrpSession {
         this.failHandshake(problem);
         return;
       }
-      if (message.sessionId) {
-        if (!this.registry.has(message.sessionId)) {
-          this.failHandshake("resume failed");
-          return;
-        }
-        this.resumeId = message.sessionId;
+      if (this.resumeId && !this.registry.has(this.resumeId)) {
+        this.failHandshake("resume failed");
+        return;
       }
       this.width = message.width;
       this.height = message.height;
@@ -358,7 +358,7 @@ export class PrpSession {
     return {
       onDownload: (pageId, download) => this.onDownload(pageId, download),
       onFileChooser: (pageId, chooser) => this.onFileChooser(pageId, chooser),
-      onBasicChallenge: (pageId, realm) => this.requestBasic(pageId, realm),
+      onBasicChallenge: (pageId, origin, realm) => this.requestBasic(pageId, origin, realm),
       onForeignPage: (page, openerId) => {
         this.enqueue(() => this.receiveForeign(page, openerId));
       },
@@ -376,7 +376,6 @@ export class PrpSession {
         this.width,
         this.height,
         this.scale,
-        this.origin,
         this.browserHooks(),
         this.updateInterval !== null,
         this.auth,
@@ -394,7 +393,7 @@ export class PrpSession {
     this.remote = remote;
     this.pages.set(0, { id: 0, width: this.width, height: this.height, textFocus: false });
     if (this.resume && this.sessionId) {
-      this.registry.remember(this.sessionId, this.origin, remote, () => this.releaseHeld());
+      this.registry.remember(this.sessionId, this.origin, remote, (reason) => this.releaseHeld(reason));
       this.registered = true;
       this.registry.notePages(this.sessionId, this.snapshotPages(), remote.viewportScale);
     }
@@ -433,7 +432,7 @@ export class PrpSession {
       }
       this.adoptHeld(browser);
       adopted = true;
-      return { action: "hold", release: () => this.releaseHeld() };
+      return { action: "hold", release: (reason) => this.releaseHeld(reason) };
     });
     if (adopted) {
       if (this.updateInterval !== null && this.remote && !this.closed) {
@@ -443,7 +442,7 @@ export class PrpSession {
       }
       if (this.closed || !this.remote) return;
       const ids = [...this.pages.keys()].sort((left, right) => left - right);
-      for (const pageId of ids) this.enqueue(() => this.emitSnapshot(pageId));
+      for (const pageId of ids) await this.emitSnapshot(pageId);
       return;
     }
     if (held) {
@@ -453,7 +452,7 @@ export class PrpSession {
     if (!this.closed) this.failHandshake("resume failed");
   }
 
-  private dispatchLive(message: ClientMessage): void {
+  private async dispatchLive(message: ClientMessage): Promise<void> {
     if (
       message.kind === "hello" ||
       message.kind === "ready" ||
@@ -467,9 +466,7 @@ export class PrpSession {
       return;
     }
     if (message.kind === "list") {
-      this.enqueue(async () => {
-        this.sendPageList();
-      });
+      this.sendPageList();
       return;
     }
     if (message.kind === "newpage") {
@@ -482,7 +479,7 @@ export class PrpSession {
         this.send(formatError("too many pages"));
         return;
       }
-      this.enqueue(() => this.openPage());
+      await this.openPage();
       return;
     }
     if (message.kind === "close") {
@@ -498,8 +495,7 @@ export class PrpSession {
         this.send(formatError("cannot close the last page", message.pageId));
         return;
       }
-      const pageId = message.pageId;
-      this.enqueue(() => this.closePage(pageId));
+      await this.closePage(message.pageId);
       return;
     }
     if (message.kind === "test") {
@@ -517,25 +513,20 @@ export class PrpSession {
       return;
     }
     if (message.kind === "auth") {
-      // Navigation is blocked inside the route until this resolves. Queuing AUTH
-      // behind that navigation would deadlock.
       this.answerAuth(message.pageId, message.scheme, message.value);
       return;
     }
+    if ("pageId" in message) this.busyPages.add(message.pageId);
     if (message.kind === "nav") {
-      const pageId = message.pageId;
-      this.enqueue(() => this.navigate(pageId, message.url));
+      await this.navigate(message.pageId, message.url);
       return;
     }
     if (message.kind === "back" || message.kind === "forward") {
-      const pageId = message.pageId;
-      const direction = message.kind;
-      this.enqueue(() => this.travel(pageId, direction));
+      await this.travel(message.pageId, message.kind);
       return;
     }
     if (message.kind === "reload") {
-      const pageId = message.pageId;
-      this.enqueue(() => this.reloadPage(pageId));
+      await this.reloadPage(message.pageId);
       return;
     }
     if (message.kind === "view") {
@@ -545,7 +536,7 @@ export class PrpSession {
         this.send(formatError(problem ?? "unknown page", message.pageId));
         return;
       }
-      this.enqueue(() => this.view(page, message.width, message.height, message.scale ?? this.scale));
+      await this.view(page, message.width, message.height, message.scale ?? this.scale);
       return;
     }
     if (message.kind === "search" || message.kind === "next" || message.kind === "prev" || message.kind === "clear") {
@@ -555,21 +546,19 @@ export class PrpSession {
       }
       const pageId = message.pageId;
       if (message.kind === "search") {
-        const query = message.query;
-        this.enqueue(() => this.runFind(pageId, query, 1));
+        await this.runFind(pageId, message.query, 1);
         return;
       }
       if (message.kind === "clear") {
-        this.enqueue(() => this.clearFind(pageId));
+        await this.clearFind(pageId);
         return;
       }
       const step = message.kind === "next" ? 1 : -1;
-      this.enqueue(() => this.stepFind(pageId, step));
+      await this.stepFind(pageId, step);
       return;
     }
     if (message.kind === "refresh") {
-      const pageId = message.pageId;
-      this.enqueue(() => this.emitSnapshot(pageId));
+      await this.emitSnapshot(message.pageId);
       return;
     }
     if (message.kind === "scroll") {
@@ -578,22 +567,15 @@ export class PrpSession {
         return;
       }
       const pageId = message.pageId;
-      this.enqueue(async () => {
-        if (!this.remote || !this.pages.has(pageId)) return;
-        await this.remote.scrollTo(pageId, message.x, message.y);
-        await this.emitSnapshot(pageId);
-      });
+      if (!this.remote) return;
+      await this.remote.scrollTo(pageId, message.x, message.y);
+      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "mouse") {
       const page = this.pages.get(message.pageId);
       if (!page || !this.inside(page, message.x, message.y)) return;
-      const pageId = page.id;
-      const modifiers = message.modifiers;
-      this.enqueue(async () => {
-        if (!this.pages.has(pageId)) return;
-        await this.remote?.move(pageId, message.x, message.y, modifiers);
-      });
+      await this.remote?.move(page.id, message.x, message.y, message.modifiers);
       return;
     }
     if (message.kind === "down") {
@@ -604,10 +586,8 @@ export class PrpSession {
       const button = message.button;
       const count = message.count;
       const modifiers = message.modifiers;
-      this.enqueue(async () => {
-        if (!this.remote || !this.pages.has(pageId)) return;
-        await this.remote.down(pageId, point.x, point.y, button, count, modifiers);
-      });
+      if (!this.remote) return;
+      await this.remote.down(pageId, point.x, point.y, button, count, modifiers);
       return;
     }
     if (message.kind === "up") {
@@ -618,19 +598,17 @@ export class PrpSession {
       const button = message.button;
       const count = message.count;
       const modifiers = message.modifiers;
-      this.enqueue(async () => {
-        if (!this.remote || !this.pages.has(pageId)) return;
-        const loaded = await this.remote.withLoad(pageId, async () => {
-          const remote = this.remote;
-          if (!remote || !this.pages.has(pageId)) return;
-          await remote.up(pageId, point.x, point.y, button, count, modifiers);
-          if (!this.pages.has(pageId)) return;
-          await remote.settle(pageId);
-        });
+      if (!this.remote) return;
+      const loaded = await this.remote.withLoad(pageId, async () => {
+        const remote = this.remote;
+        if (!remote || !this.pages.has(pageId)) return;
+        await remote.up(pageId, point.x, point.y, button, count, modifiers);
         if (!this.pages.has(pageId)) return;
-        if (loaded) await this.pauseAfterLoad();
-        await this.emitSnapshot(pageId);
+        await remote.settle(pageId);
       });
+      if (!this.pages.has(pageId)) return;
+      if (loaded) await this.pauseAfterLoad();
+      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "click") {
@@ -641,32 +619,28 @@ export class PrpSession {
       const button = message.button;
       const count = message.count;
       const modifiers = message.modifiers;
-      this.enqueue(async () => {
-        if (!this.remote || !this.pages.has(pageId)) return;
-        const loaded = await this.remote.withLoad(pageId, async () => {
-          const remote = this.remote;
-          if (!remote || !this.pages.has(pageId)) return;
-          await remote.click(pageId, point.x, point.y, button, count, modifiers);
-          if (!this.pages.has(pageId)) return;
-          await remote.settle(pageId);
-        });
+      if (!this.remote) return;
+      const loaded = await this.remote.withLoad(pageId, async () => {
+        const remote = this.remote;
+        if (!remote || !this.pages.has(pageId)) return;
+        await remote.click(pageId, point.x, point.y, button, count, modifiers);
         if (!this.pages.has(pageId)) return;
-        if (loaded) await this.pauseAfterLoad();
-        await this.emitSnapshot(pageId);
+        await remote.settle(pageId);
       });
+      if (!this.pages.has(pageId)) return;
+      if (loaded) await this.pauseAfterLoad();
+      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "type") {
       const pageId = message.pageId;
-      this.enqueue(async () => {
-        const page = this.pages.get(pageId);
-        if (!this.remote || !page?.textFocus) return;
-        const loaded = await this.remote.withLoad(pageId, async () => {
-          await this.remote?.type(pageId, message.text);
-        });
-        if (loaded) await this.pauseAfterLoad();
-        await this.emitSnapshot(pageId);
+      const page = this.pages.get(pageId);
+      if (!this.remote || !page?.textFocus) return;
+      const loaded = await this.remote.withLoad(pageId, async () => {
+        await this.remote?.type(pageId, message.text);
       });
+      if (loaded) await this.pauseAfterLoad();
+      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "key") {
@@ -676,15 +650,13 @@ export class PrpSession {
       }
       const pageId = message.pageId;
       const name = message.name;
-      this.enqueue(async () => {
-        const page = this.pages.get(pageId);
-        if (!this.remote || !page?.textFocus) return;
-        const loaded = await this.remote.withLoad(pageId, async () => {
-          await this.remote?.press(pageId, name, message.modifiers);
-        });
-        if (loaded) await this.pauseAfterLoad();
-        await this.emitSnapshot(pageId);
+      const page = this.pages.get(pageId);
+      if (!this.remote || !page?.textFocus) return;
+      const loaded = await this.remote.withLoad(pageId, async () => {
+        await this.remote?.press(pageId, name, message.modifiers);
       });
+      if (loaded) await this.pauseAfterLoad();
+      await this.emitSnapshot(pageId);
     }
   }
 
@@ -736,8 +708,8 @@ export class PrpSession {
   private async receiveForeign(page: Page, openerId: number | null): Promise<void> {
     const remote = this.remote;
     if (!remote || page.isClosed()) return;
-    const policy: PopupPolicy = this.multipage && this.newpage ? this.popupPolicy : "block";
-    if (policy === "block" || this.pages.size >= MAX_PAGES) {
+    const policy = this.newpage ? this.popupPolicy : "block";
+    if (policy === "block" || (policy === "allow" && (!this.multipage || this.pages.size >= MAX_PAGES))) {
       await remote.dismiss(page);
       return;
     }
@@ -746,6 +718,7 @@ export class PrpSession {
       await remote.dismiss(page);
       const target = openerId !== null && this.pages.has(openerId) ? openerId : this.lowestPage()?.id;
       if (target === undefined || raw === "about:blank") return;
+      this.busyPages.add(target);
       await this.navigate(target, raw);
       return;
     }
@@ -764,6 +737,7 @@ export class PrpSession {
     this.pages.set(id, { id, width: template.width, height: template.height, textFocus: false });
     console.info(`prp page open ${id}`);
     this.send(formatPage(id, remote.url(id)));
+    this.busyPages.add(id);
     const loaded = await remote.withLoad(id, () => remote.settle(id));
     if (loaded) await this.pauseAfterLoad();
     await this.emitSnapshot(id);
@@ -848,7 +822,10 @@ export class PrpSession {
     const remote = this.remote;
     if (!remote || !this.pages.has(page.id)) return;
     const scaleChanged = scale !== remote.viewportScale;
-    if (scaleChanged) await remote.setZoom(scale);
+    if (scaleChanged) {
+      for (const id of this.pages.keys()) this.busyPages.add(id);
+      await remote.setZoom(scale);
+    }
     if (page.width !== width || page.height !== height || !scaleChanged) {
       await remote.resize(page.id, width, height);
     }
@@ -869,10 +846,11 @@ export class PrpSession {
   private async runFind(pageId: number, query: string, index: number): Promise<void> {
     if (!this.remote || !this.pages.has(pageId)) return;
     const had = this.finds.has(pageId);
-    let result = { total: 0, index: 0 };
+    let result;
     try {
       result = await this.remote.find(pageId, query, index);
     } catch {
+      this.send(formatError("search failed", pageId));
       return;
     }
     if (this.closed || !this.pages.has(pageId)) return;
@@ -903,6 +881,7 @@ export class PrpSession {
     try {
       await this.remote.clearFind(pageId);
     } catch {
+      this.send(formatError("search failed", pageId));
       return;
     }
     if (had && !this.closed && this.pages.has(pageId)) await this.emitSnapshot(pageId);
@@ -912,20 +891,27 @@ export class PrpSession {
     const remote = this.remote;
     const page = this.pages.get(pageId);
     if (!remote || !page || this.closed || !remote.has(pageId)) return;
+    this.busyPages.add(pageId);
     let snap;
+    let frame;
     try {
       snap = await remote.capture(pageId);
+      if (this.closed || !this.pages.has(pageId)) return;
+      frame = this.prepareFrame(pageId, snap.png);
     } catch {
+      if (this.closed || !remote.has(pageId)) return;
+      this.baselines.delete(pageId);
+      this.send(formatError("snapshot failed", pageId));
+      this.send(formatStatus(pageId, 0, remote.url(pageId)));
       return;
     }
-    if (this.closed || !this.pages.has(pageId)) return;
     page.textFocus = snap.focus !== "none";
     this.send(formatTitle(pageId, snap.title));
     this.send(formatHistory(pageId, snap.canBack, snap.canForward));
     if (this.scroll) {
       this.send(formatSize(pageId, snap.contentWidth, snap.contentHeight, snap.scrollable ? 1 : 0));
     }
-    this.sendFrame(pageId, snap.png);
+    if (frame) this.outbound.pair(frame.header, frame.bytes);
     this.send(formatMap(pageId, snap.areas.length));
     for (const area of snap.areas) this.send(formatArea(pageId, area));
     this.send(formatFocus(pageId, snap.focus));
@@ -939,47 +925,33 @@ export class PrpSession {
     await new Promise((resolve) => setTimeout(resolve, this.loadDelayMs));
   }
 
-  private sendFrame(pageId: number, png: Uint8Array): void {
+  private prepareFrame(pageId: number, png: Uint8Array): { header: string; bytes: Uint8Array } | null {
     const options = {
       format: this.frameFormat,
       quality: this.jpegQuality,
       colors: this.colorCount,
       dither: this.dither,
     };
-    const sendFull = (bytes: Uint8Array): void => {
-      const frame = transcodePng(bytes, options);
-      this.outbound.pair(formatFrame(pageId, frame.format, frame.width, frame.height, frame.bytes.byteLength), frame.bytes);
-    };
     if (!this.partial) {
-      sendFull(png);
-      return;
+      const { format, width, height, bytes } = transcodePng(png, options);
+      return { header: formatFrame(pageId, format, width, height, bytes.byteLength), bytes };
     }
-    let image;
-    try {
-      image = decodePng(png);
-    } catch {
-      sendFull(png);
-      return;
-    }
+    const { data, width, height } = decodePng(png);
+    const pixels = framePixels(data, width, height, options);
     const previous = this.baselines.get(pageId);
-    const sameSize = previous !== undefined && previous.width === image.width && previous.height === image.height;
-    const rect = sameSize && previous ? dirtyRect(previous.pixels, image.data, image.width, image.height) : null;
-    this.baselines.set(pageId, { width: image.width, height: image.height, pixels: image.data });
-    if (!rect) {
-      if (sameSize) return;
-      sendFull(png);
-      return;
+    if (previous && previous.width === width && previous.height === height) {
+      const rect = dirtyRect(previous.pixels, pixels, width, height);
+      if (!rect) return null;
+      if (rect.w !== width || rect.h !== height) {
+        const { x, y, w, h } = rect;
+        const bytes = encodePixels(cropRgba(pixels, width, x, y, w, h), w, h, options);
+        this.baselines.set(pageId, { width, height, pixels });
+        return { header: formatFrame(pageId, options.format, w, h, bytes.byteLength, x, y), bytes };
+      }
     }
-    if (rect.x === 0 && rect.y === 0 && rect.w === image.width && rect.h === image.height) {
-      sendFull(png);
-      return;
-    }
-    const patch = encodePng(rect.w, rect.h, cropRgba(image.data, image.width, rect.x, rect.y, rect.w, rect.h));
-    const frame = transcodePng(patch, options);
-    this.outbound.pair(
-      formatFrame(pageId, frame.format, frame.width, frame.height, frame.bytes.byteLength, rect.x, rect.y),
-      frame.bytes,
-    );
+    const bytes = options.format === "png" && pixels === data ? png : encodePixels(pixels, width, height, options);
+    this.baselines.set(pageId, { width, height, pixels });
+    return { header: formatFrame(pageId, options.format, width, height, bytes.byteLength), bytes };
   }
 
   private sendPageList(): void {
@@ -1012,7 +984,6 @@ export class PrpSession {
   private enqueue(task: () => Promise<void>): void {
     this.chain = this.chain.then(async () => {
       if (this.closed) return;
-      this.busy += 1;
       try {
         await task();
       } catch (error) {
@@ -1020,13 +991,13 @@ export class PrpSession {
         console.error("prp command failed", error instanceof Error ? error.message : "error");
         this.send(formatError("internal error"));
       } finally {
-        this.busy -= 1;
+        this.busyPages.clear();
       }
     });
   }
 
   private notePageChanged(pageId: number): void {
-    if (this.closed || this.busy > 0 || this.updateInterval === null || !this.pages.has(pageId)) return;
+    if (this.closed || this.busyPages.has(pageId) || this.updateInterval === null || !this.pages.has(pageId)) return;
     this.planUpdate(pageId);
   }
 
@@ -1117,12 +1088,12 @@ export class PrpSession {
     this.registry.park(id, this.snapshotPages(), remote.viewportScale, drain);
   }
 
-  private async releaseHeld(): Promise<void> {
+  private async releaseHeld(reason: string): Promise<void> {
     if (this.closed || this.suppressPark) return;
     // Bun can run the socket close handler before close() returns.
     this.suppressPark = true;
     console.info(`prp session ${this.sessionId.slice(0, 8)} release`);
-    this.send(formatShutdown("resumed"));
+    this.send(formatShutdown(reason));
     this.closed = true;
     this.registered = false;
     this.cancelAuth();
@@ -1131,7 +1102,7 @@ export class PrpSession {
     this.downloads.revokeOwner(this);
     const uploadsClosed = this.uploads.revokeOwner(this);
     try {
-      this.socket.close(1001, "resumed");
+      this.socket.close(1001, reason);
     } catch {
       // The peer is already gone.
     }
@@ -1148,6 +1119,9 @@ export class PrpSession {
 
   private finish(code?: number, reason?: string): void {
     if (this.closed) return;
+    if (this.resumeId && (this.phase === "hello" || this.phase === "offer")) {
+      this.remoteClose = this.registry.discardFailedResume(this.resumeId, this.origin);
+    }
     this.dropBrowser = true;
     this.suppressPark = true;
     this.closed = true;
@@ -1177,9 +1151,9 @@ export class PrpSession {
     else void uploadsClosed.catch(() => {});
   }
 
-  private requestBasic(pageId: number, realm: string): Promise<string | null> {
+  private requestBasic(pageId: number, origin: string, realm: string): Promise<string | null> {
     if (this.closed || !this.auth || !this.pages.has(pageId)) return Promise.resolve(null);
-    const key = `${pageId}\0${realm}`;
+    const key = `${pageId}\0${origin}\0${realm}`;
     const existing = this.authChallenges.get(key);
     if (existing) return existing.promise;
     let resolve!: (header: string | null) => void;
@@ -1214,6 +1188,7 @@ export class PrpSession {
     match[1].resolve(value === "" ? null : basicHeader(value));
     this.enqueue(async () => {
       if (!this.remote || !this.pages.has(pageId)) return;
+      this.busyPages.add(pageId);
       await this.remote.waitForNewerNav(pageId, seen);
       if (this.closed || !this.remote || !this.pages.has(pageId)) return;
       if (this.remote.mainNavCount(pageId) > seen) await this.pauseAfterLoad();

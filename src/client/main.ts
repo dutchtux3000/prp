@@ -8,7 +8,11 @@ let viewScale = 1;
 let viewScaleText = "1";
 let frameEpoch = 0;
 let shownUrl = "";
-let pictureFormat: "png" | "jpeg" | "gif" = "png";
+const FORMATS = ["png", "jpeg", "gif"] as const;
+type PictureFormat = typeof FORMATS[number];
+let pictureFormat: PictureFormat = "png";
+const formats = new Set<string>();
+const features = new Set<string>();
 let jpegQualityText = "90";
 let colorText = "";
 let ditherText = "n";
@@ -20,151 +24,84 @@ const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload 
 let pendingView = false;
 const rememberedViews = new Map<number, { width: number; height: number }>();
 
-const canvas = document.querySelector<HTMLCanvasElement>("#screen");
-const mapOverlay = document.querySelector<HTMLElement>("#map-overlay");
-const scrollY = document.querySelector<HTMLElement>("#scroll-y");
-const scrollX = document.querySelector<HTMLElement>("#scroll-x");
-const thumbY = document.querySelector<HTMLElement>("#thumb-y");
-const thumbX = document.querySelector<HTMLElement>("#thumb-x");
-const urlInput = document.querySelector<HTMLInputElement>("#url");
-const navForm = document.querySelector<HTMLFormElement>("#nav");
-const backButton = document.querySelector<HTMLButtonElement>("#back");
-const forwardButton = document.querySelector<HTMLButtonElement>("#forward");
-const reloadButton = document.querySelector<HTMLButtonElement>("#reload");
-const goButton = document.querySelector<HTMLButtonElement>("#go");
-const testsButton = document.querySelector<HTMLButtonElement>("#tests");
-const probeButton = document.querySelector<HTMLButtonElement>("#probe");
-const settingsDialog = document.querySelector<HTMLDialogElement>("#settings");
-const settingsForm = document.querySelector<HTMLFormElement>("#settings-form");
-const settingsOpen = document.querySelector<HTMLButtonElement>("#settings-open");
-const settingsApply = document.querySelector<HTMLButtonElement>("#settings-apply");
-const settingsCancel = document.querySelector<HTMLButtonElement>("#settings-cancel");
-const formatSelect = document.querySelector<HTMLSelectElement>("#format");
-const qualityInput = document.querySelector<HTMLInputElement>("#quality");
-const colorsSelect = document.querySelector<HTMLSelectElement>("#colors");
-const ditherSelect = document.querySelector<HTMLSelectElement>("#dither");
-const updatesSelect = document.querySelector<HTMLSelectElement>("#updates");
-const newpageSelect = document.querySelector<HTMLSelectElement>("#newpage");
-const refreshButton = document.querySelector<HTMLButtonElement>("#refresh");
-const viewWidthInput = document.querySelector<HTMLInputElement>("#view-width");
-const viewHeightInput = document.querySelector<HTMLInputElement>("#view-height");
-const viewScaleInput = document.querySelector<HTMLInputElement>("#view-scale");
-const showMapInput = document.querySelector<HTMLInputElement>("#show-map");
-const levelSelect = document.querySelector<HTMLSelectElement>("#level");
-const settingsUpdates = document.querySelector<HTMLElement>("#settings-updates");
-const settingsPopups = document.querySelector<HTMLElement>("#settings-popups");
-const settingsMap = document.querySelector<HTMLElement>("#settings-map");
-const settingsNote = document.querySelector<HTMLElement>("#settings-note");
-const pagesEl = document.querySelector<HTMLElement>("#pages");
-const findForm = document.querySelector<HTMLFormElement>("#find");
-const queryInput = document.querySelector<HTMLInputElement>("#query");
-const findNext = document.querySelector<HTMLButtonElement>("#find-next");
-const findPrev = document.querySelector<HTMLButtonElement>("#find-prev");
-const findClear = document.querySelector<HTMLButtonElement>("#find-clear");
-const findCount = document.querySelector<HTMLElement>("#find-count");
-const authDialog = document.querySelector<HTMLDialogElement>("#auth");
-const authForm = document.querySelector<HTMLFormElement>("#auth-form");
-const authRealm = document.querySelector<HTMLElement>("#auth-realm");
-const authUser = document.querySelector<HTMLInputElement>("#auth-user");
-const authPass = document.querySelector<HTMLInputElement>("#auth-pass");
-const authSubmit = document.querySelector<HTMLButtonElement>("#auth-submit");
-const authCancel = document.querySelector<HTMLButtonElement>("#auth-cancel");
-const reconnectButton = document.querySelector<HTMLButtonElement>("#reconnect");
-const sessionEl = document.querySelector<HTMLElement>("#session");
-const statusEl = document.querySelector<HTMLElement>("#status");
-const titleEl = document.querySelector<HTMLElement>("#title");
-const focusEl = document.querySelector<HTMLElement>("#focus");
-const mapEl = document.querySelector<HTMLElement>("#map");
-const testEl = document.querySelector<HTMLElement>("#test");
-const changedEl = document.querySelector<HTMLElement>("#changed");
-const downloadsEl = document.querySelector<HTMLElement>("#downloads");
-const uploadsEl = document.querySelector<HTMLElement>("#uploads");
-const networkOpen = document.querySelector<HTMLButtonElement>("#network-open");
-const networkPanel = document.querySelector<HTMLElement>("#network");
-const networkClear = document.querySelector<HTMLButtonElement>("#network-clear");
-const networkIn = document.querySelector<HTMLInputElement>("#network-in");
-const networkOut = document.querySelector<HTMLInputElement>("#network-out");
-const networkImages = document.querySelector<HTMLInputElement>("#network-images");
-const networkLog = document.querySelector<HTMLOListElement>("#network-log");
-const keyCapture = document.querySelector<HTMLInputElement>("#key-capture");
-const tabsEl = document.querySelector<HTMLElement>("#tabs");
-const newPageButton = document.querySelector<HTMLButtonElement>("#new-page");
-
-if (
-  !canvas ||
-  !mapOverlay ||
-  !scrollY ||
-  !scrollX ||
-  !thumbY ||
-  !thumbX ||
-  !urlInput ||
-  !navForm ||
-  !backButton ||
-  !forwardButton ||
-  !reloadButton ||
-  !goButton ||
-  !testsButton ||
-  !probeButton ||
-  !settingsDialog ||
-  !settingsForm ||
-  !settingsOpen ||
-  !settingsApply ||
-  !settingsCancel ||
-  !formatSelect ||
-  !qualityInput ||
-  !colorsSelect ||
-  !ditherSelect ||
-  !updatesSelect ||
-  !newpageSelect ||
-  !refreshButton ||
-  !viewWidthInput ||
-  !viewHeightInput ||
-  !viewScaleInput ||
-  !showMapInput ||
-  !levelSelect ||
-  !settingsUpdates ||
-  !settingsPopups ||
-  !settingsMap ||
-  !settingsNote ||
-  !pagesEl ||
-  !findForm ||
-  !queryInput ||
-  !findNext ||
-  !findPrev ||
-  !findClear ||
-  !findCount ||
-  !authDialog ||
-  !authForm ||
-  !authRealm ||
-  !authUser ||
-  !authPass ||
-  !authSubmit ||
-  !authCancel ||
-  !reconnectButton ||
-  !sessionEl ||
-  !statusEl ||
-  !titleEl ||
-  !focusEl ||
-  !mapEl ||
-  !testEl ||
-  !changedEl ||
-  !downloadsEl ||
-  !uploadsEl ||
-  !networkOpen ||
-  !networkPanel ||
-  !networkClear ||
-  !networkIn ||
-  !networkOut ||
-  !networkImages ||
-  !networkLog ||
-  !keyCapture ||
-  !tabsEl ||
-  !newPageButton
-) {
-  throw new Error("PRP client markup is incomplete");
+function requiredElement<T extends HTMLElement>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing PRP client element ${selector}`);
+  return element;
 }
 
-const screen = canvas;
+const screen = requiredElement<HTMLCanvasElement>("#screen");
+const mapOverlay = requiredElement<HTMLElement>("#map-overlay");
+const scrollY = requiredElement<HTMLElement>("#scroll-y");
+const scrollX = requiredElement<HTMLElement>("#scroll-x");
+const thumbY = requiredElement<HTMLElement>("#thumb-y");
+const thumbX = requiredElement<HTMLElement>("#thumb-x");
+const urlInput = requiredElement<HTMLInputElement>("#url");
+const navForm = requiredElement<HTMLFormElement>("#nav");
+const backButton = requiredElement<HTMLButtonElement>("#back");
+const forwardButton = requiredElement<HTMLButtonElement>("#forward");
+const reloadButton = requiredElement<HTMLButtonElement>("#reload");
+const goButton = requiredElement<HTMLButtonElement>("#go");
+const testsButton = requiredElement<HTMLButtonElement>("#tests");
+const probeButton = requiredElement<HTMLButtonElement>("#probe");
+const settingsDialog = requiredElement<HTMLDialogElement>("#settings");
+const settingsForm = requiredElement<HTMLFormElement>("#settings-form");
+const settingsOpen = requiredElement<HTMLButtonElement>("#settings-open");
+const settingsApply = requiredElement<HTMLButtonElement>("#settings-apply");
+const settingsCancel = requiredElement<HTMLButtonElement>("#settings-cancel");
+const formatSelect = requiredElement<HTMLSelectElement>("#format");
+const qualityInput = requiredElement<HTMLInputElement>("#quality");
+const colorsSelect = requiredElement<HTMLSelectElement>("#colors");
+const ditherSelect = requiredElement<HTMLSelectElement>("#dither");
+const updatesSelect = requiredElement<HTMLSelectElement>("#updates");
+const newpageSelect = requiredElement<HTMLSelectElement>("#newpage");
+const refreshButton = requiredElement<HTMLButtonElement>("#refresh");
+const viewWidthInput = requiredElement<HTMLInputElement>("#view-width");
+const viewHeightInput = requiredElement<HTMLInputElement>("#view-height");
+const viewScaleInput = requiredElement<HTMLInputElement>("#view-scale");
+const showMapInput = requiredElement<HTMLInputElement>("#show-map");
+const levelSelect = requiredElement<HTMLSelectElement>("#level");
+const settingsUpdates = requiredElement<HTMLElement>("#settings-updates");
+const settingsPopups = requiredElement<HTMLElement>("#settings-popups");
+const settingsMap = requiredElement<HTMLElement>("#settings-map");
+const settingsNote = requiredElement<HTMLElement>("#settings-note");
+const pagesEl = requiredElement<HTMLElement>("#pages");
+const findForm = requiredElement<HTMLFormElement>("#find");
+const queryInput = requiredElement<HTMLInputElement>("#query");
+const findNext = requiredElement<HTMLButtonElement>("#find-next");
+const findPrev = requiredElement<HTMLButtonElement>("#find-prev");
+const findClear = requiredElement<HTMLButtonElement>("#find-clear");
+const findCount = requiredElement<HTMLElement>("#find-count");
+const authDialog = requiredElement<HTMLDialogElement>("#auth");
+const authForm = requiredElement<HTMLFormElement>("#auth-form");
+const authRealm = requiredElement<HTMLElement>("#auth-realm");
+const authUser = requiredElement<HTMLInputElement>("#auth-user");
+const authPass = requiredElement<HTMLInputElement>("#auth-pass");
+const authSubmit = requiredElement<HTMLButtonElement>("#auth-submit");
+const authCancel = requiredElement<HTMLButtonElement>("#auth-cancel");
+const reconnectButton = requiredElement<HTMLButtonElement>("#reconnect");
+const quitButton = requiredElement<HTMLButtonElement>("#quit");
+const sessionEl = requiredElement<HTMLElement>("#session");
+const statusEl = requiredElement<HTMLElement>("#status");
+const titleEl = requiredElement<HTMLElement>("#title");
+const focusEl = requiredElement<HTMLElement>("#focus");
+const mapEl = requiredElement<HTMLElement>("#map");
+const testEl = requiredElement<HTMLElement>("#test");
+const changedEl = requiredElement<HTMLElement>("#changed");
+const downloadsEl = requiredElement<HTMLElement>("#downloads");
+const uploadsEl = requiredElement<HTMLElement>("#uploads");
+const networkOpen = requiredElement<HTMLButtonElement>("#network-open");
+const networkPanel = requiredElement<HTMLElement>("#network");
+const networkClear = requiredElement<HTMLButtonElement>("#network-clear");
+const networkIn = requiredElement<HTMLInputElement>("#network-in");
+const networkOut = requiredElement<HTMLInputElement>("#network-out");
+const networkImages = requiredElement<HTMLInputElement>("#network-images");
+const networkAuth = requiredElement<HTMLInputElement>("#network-auth");
+const authRows = new Map<Element, { body: HTMLElement; raw: string; masked: string }>();
+const networkLog = requiredElement<HTMLOListElement>("#network-log");
+const keyCapture = requiredElement<HTMLInputElement>("#key-capture");
+const tabsEl = requiredElement<HTMLElement>("#tabs");
+const newPageButton = requiredElement<HTMLButtonElement>("#new-page");
 
 for (let rate = 1; rate <= 30; rate += 1) {
   const option = document.createElement("option");
@@ -182,13 +119,10 @@ let lastMove = 0;
 let level1Armed = false;
 const buttonCounts = new Map<number, number>();
 let activeId = 0;
-let multipage = false;
-let searchEnabled = false;
-let updatesEnabled = false;
-let authPageId: number | null = null;
-let authScheme = "";
+type Challenge = Extract<ServerMessage, { kind: "authreq" }>;
+let challenges: Challenge[] = [];
+const uploads = new Map<number, () => void>();
 let sessionId = "";
-let resumeEnabled = false;
 let batchLeft = 0;
 let batchIds: number[] | null = null;
 
@@ -280,7 +214,7 @@ function renderTabs(): void {
     tab.textContent = tabLabel(page);
     tab.addEventListener("click", () => selectPage(id));
     tabsEl.append(tab);
-    if (multipage && pages.size > 1) {
+    if (features.has("multipage") && pages.size > 1) {
       const close = document.createElement("button");
       close.type = "button";
       close.dataset.close = String(id);
@@ -374,7 +308,13 @@ function offerDownload(filename: string, href: string): void {
   downloadsEl.append(item);
 }
 
-function offerUpload(rawUrl: string): void {
+function clearTransfers(): void {
+  for (const dismiss of uploads.values()) dismiss();
+  downloadsEl.replaceChildren();
+}
+
+function offerUpload(pageId: number, rawUrl: string): void {
+  uploads.get(pageId)?.();
   const href = sameOriginTransfer(rawUrl);
   if (!href) return;
   const item = document.createElement("li");
@@ -384,13 +324,22 @@ function offerUpload(rawUrl: string): void {
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.textContent = "Cancel upload";
-  let controller: AbortController | null = null;
+  const controller = new AbortController();
+  const dismiss = () => {
+    if (uploads.get(pageId) !== dismiss) return;
+    uploads.delete(pageId);
+    controller.abort();
+    item.remove();
+  };
+  uploads.set(pageId, dismiss);
+  item.dataset.uploadPage = String(pageId);
   input.addEventListener("change", () => {
     const file = input.files?.[0];
-    if (!file || controller) return;
-    controller = new AbortController();
+    if (!file || input.disabled || controller.signal.aborted) return;
+    input.disabled = true;
     void fetch(href, {
       method: "POST",
+      redirect: "error",
       body: file,
       signal: controller.signal,
       headers: {
@@ -399,22 +348,19 @@ function offerUpload(rawUrl: string): void {
       },
     })
       .then((response) => {
-        if (!response.ok) setStatus(`upload failed ${response.status}`);
+        if (!controller.signal.aborted && !response.ok) setStatus(`upload failed ${response.status}`);
       })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+      .catch(() => {
+        if (controller.signal.aborted) return;
         setStatus("upload failed");
       })
-      .finally(() => {
-        item.remove();
-      });
+      .finally(dismiss);
   });
   cancel.addEventListener("click", () => {
-    controller?.abort();
-    void fetch(href, { method: "DELETE" }).catch(() => {});
-    item.remove();
+    dismiss();
+    void fetch(href, { method: "DELETE", redirect: "error" }).catch(() => {});
   });
-  item.append(input, cancel);
+  item.append(`Page ${pageId} `, input, cancel);
   uploadsEl.append(item);
 }
 
@@ -424,42 +370,49 @@ function applyHistory(): void {
 }
 
 function syncFind(): void {
-  const on = ready && searchEnabled;
+  const on = ready && features.has("search");
   queryInput.disabled = !on;
   findNext.disabled = !on;
   findPrev.disabled = !on;
   findClear.disabled = !on;
 }
 
-function syncUpdates(): void {
-  refreshButton.disabled = !ready;
+function showChallenge(): void {
+  const next = challenges[0];
+  authRealm.textContent = next?.realm ?? "";
+  authUser.value = "";
+  authPass.value = "";
+  for (const control of [authUser, authPass, authSubmit, authCancel]) control.disabled = !next;
+  if (!next) {
+    if (authDialog.open) authDialog.close();
+    return;
+  }
+  if (!authDialog.open) authDialog.showModal();
+  authUser.focus();
+  setStatus("sign in");
 }
 
 function clearAuth(): void {
-  authPageId = null;
-  authScheme = "";
-  authRealm.textContent = "";
-  authUser.value = "";
-  authPass.value = "";
-  authUser.disabled = true;
-  authPass.disabled = true;
-  authSubmit.disabled = true;
-  authCancel.disabled = true;
-  if (authDialog.open) authDialog.close();
+  challenges = [];
+  showChallenge();
+}
+
+function answerChallenge(value = ""): void {
+  const current = challenges.shift();
+  if (!current) return;
+  sendLine(`AUTH ${current.pageId} ${current.scheme}${value ? " " + value : ""}`);
+  showChallenge();
 }
 
 function submitAuth(): void {
-  if (authPageId === null || authSubmit.disabled) return;
+  if (authSubmit.disabled) return;
   const user = authUser.value;
   const password = authPass.value;
   if (user.includes("\n") || password.includes("\n") || user.includes(":")) {
     setStatus("sign in failed");
     return;
   }
-  const pageId = authPageId;
-  const scheme = authScheme;
-  clearAuth();
-  sendLine(`AUTH ${pageId} ${scheme} ${user}:${password}`);
+  answerChallenge(`${user}:${password}`);
 }
 
 function setReady(value: boolean): void {
@@ -467,23 +420,25 @@ function setReady(value: boolean): void {
   goButton.disabled = !value;
   testsButton.disabled = !value;
   reloadButton.disabled = !value;
-  probeButton.disabled = !value;
+  quitButton.disabled = !value;
+  reconnectButton.disabled = !value && socket !== null && socket.readyState !== WebSocket.CLOSED;
+  probeButton.disabled = !value || !formats.has(pictureFormat);
   urlInput.disabled = !value;
   viewWidthInput.disabled = !value;
   viewHeightInput.disabled = !value;
   viewScaleInput.disabled = !value;
   showMapInput.disabled = !value || clientLevel !== 2;
-  formatSelect.disabled = !value;
+  formatSelect.disabled = !value || !formats.size;
   qualityInput.disabled = !value;
   colorsSelect.disabled = !value;
-  updatesSelect.disabled = !value || clientLevel !== 2;
-  newpageSelect.disabled = !value || clientLevel !== 2;
+  updatesSelect.disabled = !value || !features.has("updates");
+  newpageSelect.disabled = !value || !features.has("newpage");
   levelSelect.disabled = !value;
   settingsApply.disabled = !value;
   syncDither();
-  newPageButton.disabled = !value || !multipage;
+  newPageButton.disabled = !value || !features.has("multipage") || (features.has("newpage") && popupText !== "allow");
   syncFind();
-  syncUpdates();
+  refreshButton.disabled = !value;
   applyHistory();
   if (value) flushPendingView();
 }
@@ -515,7 +470,19 @@ function splitWire(raw: string): string[] {
   return parts.filter((part) => part.length > 0);
 }
 
+function displayNetworkAuth(): void {
+  for (const { body, raw, masked } of authRows.values()) {
+    body.textContent = networkAuth.checked ? raw : masked;
+  }
+}
+
+function hideNetworkAuth(): void {
+  networkAuth.checked = false;
+  displayNetworkAuth();
+}
+
 function dropNetworkRow(row: Element): void {
+  authRows.delete(row);
   const img = row.querySelector("img");
   if (img?.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
   row.remove();
@@ -537,7 +504,9 @@ function recordNetwork(direction: "in" | "out" | "note", text: string, image?: {
   dir.textContent = direction === "note" ? "—" : direction;
   const body = document.createElement("span");
   body.className = "body";
-  body.textContent = text;
+  const masked = text.replace(/^(AUTH(?:REQ)? \d+ \S+) [\s\S]+$/, "$1 [redacted]");
+  if (masked !== text) authRows.set(item, { body, raw: text, masked });
+  body.textContent = networkAuth.checked ? text : masked;
   item.append(dir, body);
   if (image) {
     const img = document.createElement("img");
@@ -583,7 +552,7 @@ function sendLine(line: string): void {
 }
 
 function submitFind(step: "NEXT" | "PREV"): void {
-  if (!ready || !searchEnabled || queryInput.value.includes("\n")) return;
+  if (!ready || !features.has("search") || queryInput.value.includes("\n")) return;
   const page = currentPage();
   if (!page) return;
   const query = queryInput.value;
@@ -719,7 +688,7 @@ function renderScrollbars(page: PageView | null): void {
 }
 
 function commitScroll(page: PageView): void {
-  if (!ready || page.id !== activeId) return;
+  if (!ready || !features.has("scroll") || page.id !== activeId) return;
   const line = `SCROLL ${page.id} ${Math.round(page.scrollX)} ${Math.round(page.scrollY)}`;
   if (line === page.sentScroll) return;
   page.sentScroll = line;
@@ -802,7 +771,7 @@ function bindTrack(track: HTMLElement, axis: "x" | "y"): void {
 }
 
 function onWheel(event: WheelEvent): void {
-  if (!ready) return;
+  if (!ready || !features.has("scroll")) return;
   const page = currentPage();
   if (!page) return;
   event.preventDefault();
@@ -897,6 +866,7 @@ function applyLevelChrome(): void {
   findForm.hidden = !advanced;
   pagesEl.hidden = !advanced;
   reconnectButton.hidden = !advanced;
+  mapEl.hidden = !advanced;
   uploadsEl.hidden = !advanced;
   syncLevelFields(clientLevel);
   if (!advanced) {
@@ -1046,21 +1016,16 @@ function applySettings(): void {
   flushPendingView();
 }
 
-function imageType(format: string): string | null {
-  if (format === "png") return "image/png";
-  if (format === "jpeg") return "image/jpeg";
-  if (format === "gif") return "image/gif";
-  return null;
-}
-
-function selectedFormat(): "png" | "jpeg" | "gif" {
-  return pictureFormat;
-}
-
-function probeLabel(format: "png" | "jpeg" | "gif"): string {
-  if (format === "jpeg") return "Test JPEG";
-  if (format === "gif") return "Test GIF";
-  return "Test PNG";
+function acceptFormats(negotiated: string[]): void {
+  formats.clear();
+  for (const format of FORMATS) {
+    if (negotiated.includes(format)) formats.add(format);
+  }
+  for (const option of Array.from(formatSelect.options)) option.disabled = !formats.has(option.value);
+  const fallback = FORMATS.find((format) => formats.has(format));
+  if (fallback && !formats.has(pictureFormat)) pictureFormat = fallback;
+  formatSelect.value = pictureFormat;
+  probeButton.textContent = fallback ? `Test ${pictureFormat.toUpperCase()}` : "Test image";
 }
 
 function blit(backing: HTMLCanvasElement): void {
@@ -1077,7 +1042,7 @@ function blit(backing: HTMLCanvasElement): void {
 
 function enqueuePaint(page: PageView, task: () => Promise<void>): void {
   page.paint = page.paint.then(task).catch(() => {
-    setStatus("image decode failed");
+    if (pages.get(page.id) === page) setStatus("image decode failed");
   });
 }
 
@@ -1090,14 +1055,14 @@ async function paintFrame(
   origin: { x: number; y: number } | null,
 ): Promise<void> {
   const seen = frameEpoch;
-  const type = imageType(format);
+  const type = imageMime(format);
   if (!type) {
     setStatus(`unsupported frame format ${format}`);
     return;
   }
   const bitmap = await createImageBitmap(new Blob([bytes], { type }));
   try {
-    if (frameEpoch !== seen) return;
+    if (frameEpoch !== seen || pages.get(page.id) !== page) return;
     if (bitmap.width !== width || bitmap.height !== height) {
       setStatus("frame size does not match its descriptor");
       return;
@@ -1128,14 +1093,19 @@ async function paintFrame(
 }
 
 async function measureTest(bytes: Uint8Array, format: string, width: number, height: number): Promise<void> {
+  const source = socket;
   const started = performance.now();
   try {
-    const type = imageType(format);
+    const type = imageMime(format);
     if (!type) {
       testEl.textContent = "test decode failed";
       return;
     }
     const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+    if (socket !== source) {
+      bitmap.close();
+      return;
+    }
     if (bitmap.width !== width || bitmap.height !== height) {
       bitmap.close();
       testEl.textContent = "test size mismatch";
@@ -1145,15 +1115,22 @@ async function measureTest(bytes: Uint8Array, format: string, width: number, hei
     testEl.textContent = `test ${format} ${bitmap.width}x${bitmap.height} ${elapsed.toFixed(1)} ms`;
     bitmap.close();
   } catch {
-    testEl.textContent = "test decode failed";
+    if (socket === source) testEl.textContent = "test decode failed";
   }
 }
 
 function finishPageBatch(): void {
   const ids = new Set(batchIds ?? []);
   for (const id of [...pages.keys()]) {
-    if (!ids.has(id)) pages.delete(id);
+    if (!ids.has(id)) {
+      uploads.get(id)?.();
+      pages.delete(id);
+      rememberedViews.delete(id);
+    }
   }
+  const current = challenges[0];
+  challenges = challenges.filter((challenge) => ids.has(challenge.pageId));
+  if (current !== challenges[0]) showChallenge();
   batchIds = null;
   batchLeft = 0;
   if (!pages.has(activeId)) {
@@ -1176,17 +1153,17 @@ function onServerMessage(message: ServerMessage): void {
       setStatus("session");
       break;
     case "features":
-      multipage = message.features.includes("multipage");
-      searchEnabled = message.features.includes("search");
-      updatesEnabled = message.features.includes("updates");
-      resumeEnabled = message.features.includes("resume");
-      if (!resumeEnabled) sessionId = "";
-      newPageButton.disabled = !ready || !multipage;
-      syncFind();
-      syncUpdates();
-      renderTabs();
+      features.clear();
+      for (const feature of offeredFeatures().split(" ")) {
+        if (message.features.includes(feature)) features.add(feature);
+      }
+      if (!features.has("resume")) sessionId = "";
+      break;
+    case "formats":
+      acceptFormats(message.formats);
       break;
     case "changed": {
+      if (!features.has("updates")) break;
       const page = pages.get(message.pageId);
       if (!page) break;
       page.changed = true;
@@ -1194,6 +1171,7 @@ function onServerMessage(message: ServerMessage): void {
       break;
     }
     case "match": {
+      if (!features.has("search")) break;
       const page = pages.get(message.pageId);
       if (!page) break;
       page.findLabel = `${message.index}/${message.total}`;
@@ -1201,6 +1179,7 @@ function onServerMessage(message: ServerMessage): void {
       break;
     }
     case "nomatch": {
+      if (!features.has("search")) break;
       const page = pages.get(message.pageId);
       if (!page) break;
       page.findLabel = "no match";
@@ -1241,7 +1220,6 @@ function onServerMessage(message: ServerMessage): void {
         if (message.pageId === activeId) {
           showFind(page);
           changedEl.textContent = "";
-          clearAuth();
           setStatus("loading");
         }
       } else if (message.pageId === activeId) {
@@ -1276,6 +1254,7 @@ function onServerMessage(message: ServerMessage): void {
       break;
     }
     case "size": {
+      if (!features.has("scroll")) break;
       const page = pages.get(message.pageId);
       if (!page) break;
       page.contentWidth = message.contentWidth;
@@ -1304,13 +1283,16 @@ function onServerMessage(message: ServerMessage): void {
     case "shutdown":
       sawShutdown = true;
       sessionId = "";
-      resumeEnabled = false;
+      features.delete("resume");
+      clearAuth();
+      clearTransfers();
+      setReady(false);
       setStatus(`shutdown ${message.reason}`.trim());
       break;
     case "error":
       if (message.text === "resume failed") {
         sessionId = "";
-        resumeEnabled = false;
+        features.delete("resume");
       }
       setStatus(message.pageId === undefined ? message.text : `page ${message.pageId}: ${message.text}`);
       break;
@@ -1320,27 +1302,17 @@ function onServerMessage(message: ServerMessage): void {
       if (href) offerDownload(message.filename, href);
       break;
     }
-    case "upload": {
-      setStatus("upload");
-      offerUpload(message.url);
+    case "upload":
+      if (features.has("upload") && pages.has(message.pageId)) {
+        setStatus("upload");
+        offerUpload(message.pageId, message.url);
+      }
       break;
-    }
-    case "authreq": {
-      if (!/^[A-Za-z0-9_-]+$/.test(message.scheme)) break;
-      authPageId = message.pageId;
-      authScheme = message.scheme;
-      authRealm.textContent = message.realm;
-      authUser.disabled = false;
-      authPass.disabled = false;
-      authSubmit.disabled = false;
-      authCancel.disabled = false;
-      authUser.value = "";
-      authPass.value = "";
-      if (!authDialog.open) authDialog.showModal();
-      authUser.focus();
-      setStatus("sign in");
+    case "authreq":
+      if (!features.has("auth") || !pages.has(message.pageId) || message.scheme !== "basic") break;
+      challenges.push(message);
+      if (challenges.length === 1) showChallenge();
       break;
-    }
     default:
       break;
   }
@@ -1351,11 +1323,12 @@ async function onInbound(event: InboundEvent): Promise<void> {
     onServerMessage(event.message);
     return;
   }
+  if ((event.type === "frame" || event.type === "test") && !formats.has(event.format)) {
+    setStatus(`unnegotiated image format ${event.format}`);
+    return;
+  }
   if (event.type === "frame") {
-    if (!imageType(event.format)) {
-      setStatus(`unsupported frame format ${event.format}`);
-      return;
-    }
+    if (event.partial && !features.has("partial")) return;
     const page = pages.get(event.pageId);
     if (!page) return;
     const origin = event.partial ? { x: event.x ?? -1, y: event.y ?? -1 } : null;
@@ -1385,13 +1358,21 @@ async function onInbound(event: InboundEvent): Promise<void> {
   setStatus(event.reason);
 }
 
-function connect(): void {
-  const resumeToken = clientLevel === 2 && resumeEnabled && sessionId ? sessionId : "";
-  if (!resumeToken) rememberedViews.clear();
+function offeredFeatures(): string {
+  return clientLevel === 1 ? "scroll" : LEVEL2_FEATURES;
+}
+
+function resetConnection(): void {
+  hideNetworkAuth();
+  authRows.clear();
   if (socket && socket.readyState !== WebSocket.CLOSED) recordNetwork("note", "disconnected");
-  expectImage = null;
   socket?.close();
-  sawShutdown = false;
+  socket = null;
+  expectImage = null;
+  frameEpoch++;
+  buttonCounts.clear();
+  level1Armed = false;
+  scrollDrag = null;
   textFocus = false;
   canBack = false;
   canForward = false;
@@ -1400,35 +1381,66 @@ function connect(): void {
   fitDisplay(null);
   renderScrollbars(null);
   renderMapOverlay(null);
-  multipage = false;
-  searchEnabled = false;
-  updatesEnabled = false;
+  features.clear();
+  formats.clear();
   batchIds = null;
   batchLeft = 0;
   renderTabs();
   setReady(false);
-  downloadsEl.replaceChildren();
-  uploadsEl.replaceChildren();
+  clearTransfers();
   clearAuth();
   findCount.textContent = "";
   changedEl.textContent = "";
   focusEl.textContent = "focus none";
+  mapEl.textContent = "map 0";
+  testEl.textContent = "";
+  sessionEl.textContent = "";
+  titleEl.textContent = "";
+  document.title = "PRP";
+  queryInput.value = "";
+  showRemoteUrl("about:blank", true);
+  screen.getContext("2d")?.clearRect(0, 0, screen.width, screen.height);
+}
+
+function quit(): void {
+  if (!ready) return;
+  sendLine("QUIT");
+  sessionId = "";
+  rememberedViews.clear();
+  pendingView = false;
+  resetConnection();
+  reconnectButton.hidden = false;
+  reconnectButton.textContent = "Connect";
+  setStatus("session ended");
+}
+
+function connect(): void {
+  const resumeToken = clientLevel === 2 && features.has("resume") ? sessionId : "";
+  if (!resumeToken) {
+    if (ready) sendLine("QUIT");
+    rememberedViews.clear();
+    sessionId = "";
+  }
+  resetConnection();
+  sawShutdown = false;
+  reconnectButton.hidden = clientLevel === 1;
+  reconnectButton.disabled = true;
+  reconnectButton.textContent = "Reconnect";
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const next = new WebSocket(`${protocol}//${location.host}/prp`);
   socket = next;
   next.binaryType = "arraybuffer";
   const assembler = new InboundAssembler();
   next.addEventListener("open", () => {
+    if (socket !== next) return;
     recordNetwork("note", "connected");
-    const format = selectedFormat();
-    probeButton.textContent = probeLabel(format);
     const hello = resumeToken
       ? `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText} ${resumeToken}`
       : `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText}`;
     sendLine(hello);
-    sendLine(`FEATURES ${clientLevel === 1 ? "scroll" : LEVEL2_FEATURES}`);
-    sendLine("FORMATS png jpeg gif");
-    sendLine(`PREFER format ${format}`);
+    sendLine(`FEATURES ${offeredFeatures()}`);
+    sendLine(`FORMATS ${FORMATS.join(" ")}`);
+    sendLine(`PREFER format ${pictureFormat}`);
     sendLine(`PREFER quality ${jpegQualityText}`);
     if (colorText) sendLine(`PREFER colors ${colorText}`);
     sendLine(`PREFER dither ${ditherText}`);
@@ -1441,9 +1453,12 @@ function connect(): void {
     setStatus("handshake");
   });
   next.addEventListener("message", (event) => {
-    if (socket !== next) return;
-    if (typeof event.data === "string") recordInboundText(event.data);
-    else recordInboundBinary(new Uint8Array(event.data as ArrayBuffer));
+    if (socket !== next || sawShutdown) return;
+    if (typeof event.data === "string") {
+      recordInboundText(event.data);
+      // Keep raw traffic in Network, but skip assembling hit targets for Level 1.
+      if (clientLevel === 1 && /^(MAP|AREA) /.test(event.data)) return;
+    } else recordInboundBinary(new Uint8Array(event.data as ArrayBuffer));
     const inbound =
       typeof event.data === "string"
         ? assembler.pushText(event.data)
@@ -1452,10 +1467,15 @@ function connect(): void {
   });
   next.addEventListener("close", () => {
     if (socket !== next) return;
+    hideNetworkAuth();
+    authRows.clear();
     recordNetwork("note", "disconnected");
     expectImage = null;
     clearAuth();
+    clearTransfers();
     setReady(false);
+    reconnectButton.hidden = false;
+    if (!sessionId) reconnectButton.textContent = "Connect";
     if (!sawShutdown) setStatus("disconnected");
   });
 }
@@ -1464,17 +1484,11 @@ authForm.addEventListener("submit", (event) => {
   event.preventDefault();
   submitAuth();
 });
-authDialog.addEventListener("close", () => {
-  if (authPageId === null) return;
-  const pageId = authPageId;
-  const scheme = authScheme;
-  clearAuth();
-  sendLine(`AUTH ${pageId} ${scheme}`);
+authDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  answerChallenge();
 });
-authCancel.addEventListener("click", () => {
-  if (authPageId === null || authCancel.disabled) return;
-  authDialog.close();
-});
+authCancel.addEventListener("click", () => answerChallenge());
 
 let composing = false;
 keyCapture.addEventListener("compositionstart", () => {
@@ -1506,7 +1520,7 @@ keyCapture.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("keydown", (event) => {
-  if (clientLevel !== 1 || !ready) return;
+  if (clientLevel !== 1 || !ready || !features.has("scroll")) return;
   if (event.key !== "PageUp" && event.key !== "PageDown") return;
   if (settingsDialog.open || authDialog.open) return;
   const target = event.target;
@@ -1579,7 +1593,7 @@ findPrev.addEventListener("click", () => {
   submitFind("PREV");
 });
 findClear.addEventListener("click", () => {
-  if (!ready || !searchEnabled) return;
+  if (!ready || !features.has("search")) return;
   const page = currentPage();
   if (!page) return;
   page.findQuery = null;
@@ -1588,22 +1602,23 @@ findClear.addEventListener("click", () => {
   sendLine(`CLEAR ${activeId}`);
 });
 probeButton.addEventListener("click", () => {
-  if (ready) sendLine(`TEST ${selectedFormat()}`);
+  if (!probeButton.disabled) sendLine(`TEST ${pictureFormat}`);
 });
 refreshButton.addEventListener("click", () => {
   if (!refreshButton.disabled) sendLine(`REFRESH ${activeId}`);
 });
-reconnectButton.addEventListener("click", () => {
-  connect();
-});
+reconnectButton.addEventListener("click", connect);
+quitButton.addEventListener("click", quit);
+networkAuth.addEventListener("change", displayNetworkAuth);
 networkOpen.addEventListener("click", () => {
   const open = networkPanel.hidden;
+  if (!open) hideNetworkAuth();
   networkPanel.hidden = !open;
   networkOpen.setAttribute("aria-expanded", open ? "true" : "false");
   if (open) networkLog.scrollTop = networkLog.scrollHeight;
 });
 networkClear.addEventListener("click", () => {
-  for (const row of [...networkLog.children]) dropNetworkRow(row);
+  for (const row of Array.from(networkLog.children)) dropNetworkRow(row);
 });
 for (const box of [networkIn, networkOut, networkImages]) {
   box.addEventListener("change", applyNetworkFilter);

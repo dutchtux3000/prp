@@ -10,7 +10,11 @@ export function encodeGif(
   colors: ColorCount | null,
   dither: Dither,
 ): Uint8Array {
-  const source = gifPixels(rgba, width, height, colors, dither);
+  return encodeGifPixels(gifPixels(rgba, width, height, colors, dither), width, height);
+}
+
+/** Pixels already reduced to at most 256 colors across the viewport. */
+export function encodeGifPixels(source: Uint8Array, width: number, height: number): Uint8Array {
   const count = width * height;
   const indexOf = new Map<number, number>();
   const palette: [number, number, number][] = [];
@@ -81,7 +85,7 @@ export function decodeGif(bytes: Uint8Array): { width: number; height: number; d
   return { width: imageWidth, height: imageHeight, data };
 }
 
-function gifPixels(rgba: Uint8Array, width: number, height: number, colors: ColorCount | null, dither: Dither): Uint8Array {
+export function gifPixels(rgba: Uint8Array, width: number, height: number, colors: ColorCount | null, dither: Dither): Uint8Array {
   if (colors !== null) return reduceColors(rgba, width, height, colors, dither);
   if (uniqueColors(rgba) <= 256) return rgba;
   return reduceColors(rgba, width, height, 256, "n");

@@ -24,7 +24,7 @@ PRP provides a remote-browser session in which:
 - Each page has its own viewport size.
 - The client controls scroll position and receives only the visible portion of each page.
 - Image format, color depth, update behaviour, and other options are negotiated.
-- Binary transfers (images) use WebSocket binary frames. Downloads and uploads use plain HTTP streams whose lifetime is tied to the WebSocket session.
+- Binary transfers (images) use WebSocket binary frames. Downloads and uploads use HTTP(S) streams whose lifetime is tied to the WebSocket session.
 - A client may implement Level 1, and it may add any part of Level 2. Both are version 1. Section 6.6 defines them.
 
 ### 2. Terminology
@@ -40,7 +40,8 @@ PRP provides a remote-browser session in which:
 
 PRP uses a single WebSocket connection per session.
 
-- Text frames carry protocol lines (UTF-8, each terminated by `\n` / 0x0A).
+- Senders MUST send exactly one UTF-8 line per text message, terminated by LF (`\n`, 0x0A).
+- Receivers also accept CRLF, a single trailing CR, or no terminator for compatibility. After removing that optional ending, receivers MUST reject any remaining CR or LF. A message cannot contain multiple commands.
 - Binary frames carry image data.
 - A binary frame always immediately follows the `FRAME` (or `TEST`) line that describes it and contains exactly the number of bytes stated in that line.
 - WebSocket message boundaries define the end of each binary transfer.
@@ -213,7 +214,8 @@ READY
 
 **Level 2** is the rest of this protocol. A client may use any part of it. For each part below that names a feature, the client offers that feature.
 
-- More than one page: feature `multipage`, the commands `NEWPAGE`, `CLOSE`, and `LIST`, the replies `PAGES` and `PAGE`, and `PREFER newpage` with `allow`, `block`, or `samepage`.
+- More than one page: feature `multipage`, the commands `NEWPAGE`, `CLOSE`, and `LIST`, the replies `PAGES` and `PAGE`.
+- Browser popups: feature `newpage` and `PREFER newpage` with `allow`, `block`, or `samepage`. Section 7 defines how the two features interact.
 - In-page find: feature `search`, the commands `SEARCH`, `NEXT`, `PREV`, and `CLEAR`, and the replies `MATCH` and `NOMATCH`.
 - A notice that the page changed: feature `updates` and the line `CHANGED`.
 - A picture of only the changed rectangle: feature `partial`, and `FRAME` with `x y`.
@@ -248,12 +250,23 @@ PAGE page_id url
 - `CLOSE` of the only remaining page sends `ERROR page_id cannot close the last page`. After any other close, the server sends a `PAGES` snapshot of the pages that remain.
 - A `PAGE` line that is not part of a `PAGES` batch announces a new page. A `PAGES` batch replaces the page set. The batch is the reply to `LIST` or the notice that a page closed.
 - If the browser closes the last page, the server creates a replacement `about:blank` page and announces it with a spontaneous `PAGE` line.
-- The server MAY refuse `NEWPAGE` with `ERROR too many pages`.
-- `PREFER newpage` is honored only when `newpage` is negotiated. The value is `allow` (the default), `block`, or `samepage`. Any other value leaves the default in place.
-- Without negotiated `newpage`, the server closes tabs and windows the browser opens. An explicit `NEWPAGE` still creates a page when `multipage` is negotiated.
-- `allow` creates a page for a browser-opened tab or window. The page uses the opener's viewport, or page 0's viewport when the opener is gone, and is announced with a spontaneous `PAGE` line.
-- `block` ignores `NEWPAGE`. Browser-opened tabs and windows are closed and are not announced.
-- `samepage` ignores `NEWPAGE` because that command has no URL. A browser-opened tab navigates its opener instead, or the lowest remaining page id when the opener is gone, and the new tab is closed. The destination follows the same rules as `NAV`. The server does not announce a new page.
+- Only negotiated `newpage` enables `PREFER newpage`. The policy defaults to `allow` when omitted or invalid.
+
+| `multipage` | `newpage` | Policy | Browser popup | Explicit `NEWPAGE` |
+|---|---|---|---|---|
+| No | No | — | Block | Error |
+| Yes | No | — | Block | Create page |
+| No | Yes | `allow` | Block | Error |
+| No | Yes | `block` | Block | Error |
+| No | Yes | `samepage` | Navigate opener | Error |
+| Yes | Yes | `allow` | Create page | Create page |
+| Yes | Yes | `block` | Block | Ignore |
+| Yes | Yes | `samepage` | Navigate opener | Ignore |
+
+- Error means `ERROR multipage is not negotiated`. Ignore means no action and no reply. An explicit `NEWPAGE` has no destination URL.
+- Block closes the popup without announcing it. Navigate opener closes the popup and navigates its opener under the rules for `NAV`, without announcing a new page.
+- A popup that creates a page inherits its opener's viewport and is announced with a spontaneous `PAGE` line. If the opener is gone, use the lowest remaining page id for navigation or viewport inheritance.
+- Page limits apply only to creation. At the limit the server closes unannounced popups and MAY refuse an explicit creation with `ERROR too many pages`.
 
 ### 8. Navigation and History
 
@@ -474,8 +487,8 @@ CHANGED page_id
 DOWNLOAD page_id id filename size url
 ```
 
-- The file is streamed over plain HTTP at `url`.
-- `url` MAY be a relative path. Clients resolve a relative `url` against the HTTP origin of the PRP server. Absolute URLs are also allowed.
+- The file is streamed over HTTP(S) at `url`.
+- `url` MAY be a relative path. Clients resolve a relative `url` against the HTTP(S) origin of the PRP server. Absolute URLs are also allowed.
 - Web clients MUST NOT request a transfer URL that resolves to a different origin.
 - `id` is an unguessable token bound to the live WebSocket session. The grant is single-use.
 - Aborting the HTTP transfer or closing the WebSocket MUST stop the underlying stream and revoke the grant.
@@ -522,11 +535,11 @@ AUTHREQ page_id scheme realm
 - The implemented scheme is `basic`, sent in lowercase. A `401` whose challenge is not Basic is delivered to the page and does not send `AUTHREQ`.
 - For `basic`, `value` is `username:password`, split on the first colon. The password MAY contain colons and spaces. An empty `value` cancels the challenge and the page receives the original `401`.
 - Without negotiated `auth`, the server does not send `AUTHREQ`. The page receives the `401`.
-- With negotiated `auth`, a Basic `401` sends one `AUTHREQ` for that page, origin, and realm. Later `401` responses for the same challenge wait on that answer. After `AUTH`, the server retries the request with `Authorization: Basic`. Accepted credentials are attached to later requests to that origin.
+- With negotiated `auth`, a Basic `401` on an HTTP(S) document navigation to any origin sends one `AUTHREQ` for that page, origin, and realm. Later `401` responses for the same challenge wait on that answer. After `AUTH`, the server retries the request with `Authorization: Basic`. Accepted credentials are reused only on document navigations to that exact origin (scheme, host and port). Each redirect hop is checked independently. The server MUST NOT attach these credentials to subresources or API requests, or prompt for those requests.
 - A `401` after credentials were sent drops those credentials and delivers that `401`. The server does not retry a failed password on its own. A later request MAY prompt again.
 - `AUTH` for an unknown page is `ERROR unknown page`. Without negotiated `auth`, `AUTH` is `ERROR auth is not negotiated`. `AUTH` when nothing is pending is `ERROR no authentication is requested`. A scheme other than `basic` is `ERROR unsupported scheme` and does not answer a pending Basic challenge.
 - Closing the session, or recreating the browser context, cancels a pending challenge so navigation does not stay blocked.
-- Credentials and realms are not written to the log.
+- The server MUST NOT log credentials or realms. The web client's Network panel masks `AUTH` values and `AUTHREQ` realms by default. Users may reveal them explicitly for debugging. Closing the panel masks them again. Raw details are held in memory until the row is removed, the log is cleared or the connection ends.
 
 ### 16. Keep-alive and Shutdown
 
@@ -587,7 +600,10 @@ FOCUS 0 none
 
 - `session_id` values MUST be unguessable.
 - Download and upload URLs SHOULD be unguessable and bound to the session.
-- Credentials sent via `AUTH` travel in the clear on the WebSocket; `wss://` SHOULD be used in production.
+- `AUTH` credentials and `AUTHREQ` realms are plaintext protocol fields. Use HTTPS and WSS in production. TLS on the client connection does not protect a subsequent Basic sign-in to an HTTP website.
+- The reference server listens over HTTP and WS. By default a WebSocket upgrade with an `Origin` header MUST match the direct HTTP origin. Native clients may omit `Origin`.
+- For a reverse proxy, set both `PRP_TRUSTED_PROXY` (the proxy's immediate peer IP as seen by the server, e.g. `127.0.0.1`) and `PRP_PUBLIC_ORIGIN` (a canonical HTTP(S) origin, e.g. `https://prp.example`, without a trailing slash). Terminate TLS at the proxy for HTTPS/WSS. Forward the original `Origin` header and support WebSocket upgrades.
+- In proxy mode only that peer may upgrade. Any supplied `Origin` MUST match the configured public origin exactly. Forwarded headers do not establish trust. Restrict backend access to the proxy. The server browser must be able to reach the public origin for relative navigation.
 - The server MUST abort associated HTTP streams when the WebSocket disconnects, including when the browser session is retained for resume.
 
 ### 20. Extensibility

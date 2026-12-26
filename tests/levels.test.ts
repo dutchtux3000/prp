@@ -172,6 +172,9 @@ test("the web client switches level and the server follows that level", async ()
     await page.evaluate(() => {
       (document.querySelector("#network-clear") as HTMLButtonElement).click();
     });
+    expect(await page.isHidden("#map")).toBe(true);
+    expect(await page.textContent("#map")).toBe("map 0");
+    expect(await page.isEnabled("#quit")).toBe(true);
     const canvasBox = await page.locator("#screen").boundingBox();
     if (!canvasBox) throw new Error("missing canvas");
     await page.mouse.click(canvasBox.x + 20, canvasBox.y + 20);

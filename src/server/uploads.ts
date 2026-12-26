@@ -21,7 +21,7 @@ export class UploadGrant {
   consumed = false;
   private settled = false;
   private abort: AbortController | null = null;
-  private pending: Promise<void> | null = null;
+  private pending: Promise<boolean> | null = null;
 
   constructor(
     readonly id: string,
@@ -48,10 +48,10 @@ export class UploadGrant {
     this.drop();
     if (!file) this.abort?.abort();
     this.pending = this.apply(file);
-    return this.pending.then(() => true);
+    return this.pending;
   }
 
-  private async apply(file: UploadPayload | null): Promise<void> {
+  private async apply(file: UploadPayload | null): Promise<boolean> {
     try {
       if (file) {
         await this.chooser.setFiles({
@@ -63,9 +63,11 @@ export class UploadGrant {
         await this.chooser.setFiles([]);
       }
     } catch {
-      // The page or the chooser is already gone.
+      // Dismissing an already gone chooser is harmless. Assigning a file failed.
+      return file === null;
     }
     this.onDone();
+    return true;
   }
 }
 
@@ -79,7 +81,7 @@ export function filenameFromDisposition(header: string | null): string {
   if (!header) return "upload";
   const quoted = /filename="([^"]*)"/.exec(header);
   const plain = /filename=([^;\s]+)/.exec(header);
-  return safeFilename(quoted?.[1] ?? plain?.[1] ?? "upload");
+  return safeFilename((quoted?.[1] ?? plain?.[1]) || "upload");
 }
 
 export function mediaType(header: string | null): string {
@@ -114,7 +116,7 @@ export class UploadRegistry {
   }
 
   revokeOwner(owner: object): Promise<void> {
-    const pending: Array<Promise<void>> = [];
+    const pending: Array<Promise<boolean>> = [];
     for (const grant of [...this.grants.values()]) {
       if (grant.owner === owner) pending.push(grant.finish(null));
     }
@@ -181,12 +183,14 @@ export async function uploadResponse(grant: UploadGrant, request: Request): Prom
   else request.signal.addEventListener("abort", () => controller.abort(), { once: true });
   try {
     const bytes = await readBody(request, controller.signal);
+    // Cancelling a pending read can report EOF with a partial body.
+    if (controller.signal.aborted) throw new UploadError("aborted");
     const applied = await grant.finish({
       name: filenameFromDisposition(request.headers.get("content-disposition")),
       mimeType: mediaType(request.headers.get("content-type")),
       bytes,
     });
-    if (!applied) return new Response(null, { status: 499 });
+    if (!applied) return new Response(null, { status: controller.signal.aborted ? 499 : 500 });
     return new Response(null, { status: 204 });
   } catch (error) {
     const tooLarge = error instanceof UploadError && error.reason === "too large";

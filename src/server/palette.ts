@@ -42,8 +42,8 @@ function nearest(levels: number[], value: number): number {
 
 function quantize(red: number, green: number, blue: number, colors: ColorCount, bias = 0, biasG = 0, biasB = 0): [number, number, number] {
   if (colors === 2) {
-    const luma = 0.299 * red + 0.587 * green + 0.114 * blue + bias;
-    const value = luma < 128 ? 0 : 255;
+    const luma = (299 * red + 587 * green + 114 * blue) / 1000 + bias;
+    const value = Math.round(luma) < 128 ? 0 : 255;
     return [value, value, value];
   }
   const palette = LEVELS[colors];

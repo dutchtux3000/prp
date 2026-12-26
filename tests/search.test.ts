@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium } from "playwright";
+import { findRendered } from "../src/server/search";
 import type { InboundEvent } from "../src/protocol/messages";
 import { startServer, type RunningServer } from "../src/server/serve";
 import { decodePng, rgba } from "./png";
@@ -181,6 +182,34 @@ test("searches from the web client and shows the match count", async () => {
     });
     await page.click("#find-next");
     await page.waitForFunction(() => document.querySelector("#find-count")?.textContent === "no match");
+  } finally {
+    await browser.close();
+  }
+}, 20_000);
+
+test("selects rendered phrases across inline nodes and reveals all wrapped lines", async () => {
+  const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 240 } });
+    await page.goto(server.origin + "/tests/search");
+    const find = (query: string) => page.evaluate(findRendered, { query, index: 1 });
+    const selection = () => page.evaluate(() => getSelection()?.toString());
+    expect(await find("BETA gamma")).toEqual({ index: 1, total: 1 });
+    expect(await selection()).toBe("beta gamma");
+    expect(await find("gamma ")).toEqual({ index: 0, total: 0 });
+    expect(await find("wrapped phrase")).toEqual({ index: 1, total: 1 });
+    const bounds = await page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().toJSON());
+    expect(bounds.height).toBeGreaterThan(24);
+    expect(bounds.bottom).toBeLessThanOrEqual(240);
+    expect(bounds.bottom).toBeGreaterThan(239);
+    await page.goto(server.origin + "/tests/forms");
+    await page.fill("#note", "good book");
+    for (const query of ["example.com", "4", "ook"]) {
+      expect(await find(query)).toEqual({ index: 1, total: 1 });
+      expect(await selection()).toBe(query);
+      await find("");
+      expect(await selection()).toBe("");
+    }
   } finally {
     await browser.close();
   }

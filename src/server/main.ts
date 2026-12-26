@@ -15,7 +15,11 @@ if (hostname.length === 0 || /[\s/]/.test(hostname)) {
 const loadDelayMs = loadDelayMsFromEnv();
 let running;
 try {
-  running = await startServer({ port, hostname, loadDelayMs });
+  running = await startServer({
+    port, hostname, loadDelayMs,
+    trustedProxy: process.env.PRP_TRUSTED_PROXY,
+    publicOrigin: process.env.PRP_PUBLIC_ORIGIN,
+  });
 } catch (error) {
   const message = error instanceof Error ? error.message : "PRP server failed to start";
   console.error(message);

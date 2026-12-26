@@ -1,3 +1,4 @@
+import { readWireLine } from "../src/protocol/line";
 import { expect, test } from "bun:test";
 import { InboundAssembler } from "../src/protocol/assemble";
 import {
@@ -286,4 +287,13 @@ test("rejects a control message with an embedded line break", () => {
   expect(assembler.pushText("TITLE 0 one\nTITLE 0 two\n")[0]).toMatchObject({
     type: "protocol-error",
   });
+});
+
+test("accepts a single line with compatible endings and rejects embedded breaks", () => {
+  for (const ending of ["\n", "\r\n", "\r", ""]) {
+    expect(readWireLine("PING" + ending)).toEqual({ ok: true, line: "PING" });
+  }
+  for (const separator of ["\n", "\r\n", "\r"]) {
+    expect(readWireLine("PING" + separator + "QUIT").ok).toBe(false);
+  }
 });

@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import type { Browser, BrowserContext, BrowserType, CDPSession, Download, FileChooser, Page, Route } from "playwright";
 import { basicRealm } from "./auth";
+import { findRendered } from "./search";
 import { pngSize } from "./png";
 import { PINNED_CHROMIUM } from "./runtime";
 
@@ -109,14 +110,16 @@ async function watchPageChanges(context: BrowserContext, report: (page: Page) =>
   await context.exposeBinding("prpReportChange", (source) => {
     report(source.page);
   });
-  await context.addInitScript(() => {
+  const install = () => {
+    const host = window as Window & { prpReportChange?: () => void; prpWatching?: boolean };
+    if (host.prpWatching) return;
+    host.prpWatching = true;
     let scheduled = false;
     const reportChange = () => {
       if (scheduled) return;
       scheduled = true;
       requestAnimationFrame(() => {
         scheduled = false;
-        const host = window as Window & { prpReportChange?: () => void };
         host.prpReportChange?.();
       });
     };
@@ -132,7 +135,16 @@ async function watchPageChanges(context: BrowserContext, report: (page: Page) =>
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watch, { once: true });
     else watch();
-  });
+  };
+  await context.addInitScript(install);
+  // A resumed context can already have loaded documents in every tab.
+  await Promise.all(context.pages().flatMap((page) => page.frames().map(async (frame) => {
+    try {
+      await frame.evaluate(install);
+    } catch (error) {
+      if (!frame.isDetached() && !page.isClosed()) throw error;
+    }
+  })));
 }
 
 export type MappedArea = {
@@ -168,23 +180,11 @@ type PageModel = {
   focus: number | "none";
 };
 
-function httpDocument(url: string, resourceType: string): boolean {
-  return resourceType === "document" && (url.startsWith("http://") || url.startsWith("https://"));
-}
-
 function allowedTarget(target: string): boolean {
   if (target === "about:blank") return true;
   try {
     const url = new URL(target);
     return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-function sameServer(target: string, origin: string): boolean {
-  try {
-    return new URL(target).origin === origin;
   } catch {
     return false;
   }
@@ -229,13 +229,12 @@ export class BrowserPool {
     width: number,
     height: number,
     scale: number,
-    origin: string,
     hooks: SessionHooks,
     watchChanges: boolean,
     authenticate: boolean,
   ): Promise<RemoteSession> {
     if (!this.browser) throw new Error("browser is not running");
-    return RemoteSession.open(this.browser, width, height, scale, origin, hooks, watchChanges, authenticate);
+    return RemoteSession.open(this.browser, width, height, scale, hooks, watchChanges, authenticate);
   }
 
   async stop(): Promise<void> {
@@ -248,7 +247,7 @@ export class BrowserPool {
 export type SessionHooks = {
   onDownload: (pageId: number, download: Download) => void;
   onFileChooser: (pageId: number, chooser: FileChooser) => void;
-  onBasicChallenge: (pageId: number, realm: string) => Promise<string | null>;
+  onBasicChallenge: (pageId: number, origin: string, realm: string) => Promise<string | null>;
   onForeignPage: (page: Page, openerId: number | null) => void;
   onBrowserClosed: (pageId: number) => void;
   onPageChanged: (pageId: number) => void;
@@ -271,6 +270,7 @@ export class RemoteSession {
   // before its promise resolves, and a late event must not be adopted twice.
   private readonly owned = new WeakSet<Page>();
   private readonly credentials = new Map<string, string>();
+  private authWaits = 0;
   private routeActive = 0;
   private routeWaiters: Array<() => void> = [];
   private watching = false;
@@ -282,7 +282,6 @@ export class RemoteSession {
 
   private constructor(
     private readonly browser: Browser,
-    private readonly origin: string,
     private hooks: SessionHooks,
     private watchChanges: boolean,
     private authenticate: boolean,
@@ -293,12 +292,11 @@ export class RemoteSession {
     width: number,
     height: number,
     scale: number,
-    origin: string,
     hooks: SessionHooks,
     watchChanges: boolean,
     authenticate: boolean,
   ): Promise<RemoteSession> {
-    const session = new RemoteSession(browser, origin, hooks, watchChanges, authenticate);
+    const session = new RemoteSession(browser, hooks, watchChanges, authenticate);
     try {
       await session.attach(width, height, scale);
       await session.createPage(width, height);
@@ -319,6 +317,7 @@ export class RemoteSession {
 
   setAuthenticate(enabled: boolean): void {
     this.authenticate = enabled;
+    if (!enabled) this.credentials.clear();
   }
 
   setWatch(enabled: boolean): void {
@@ -445,114 +444,11 @@ export class RemoteSession {
   async find(id: number, query: string, index: number): Promise<{ total: number; index: number }> {
     const page = this.slots.get(id)?.page;
     if (!page || page.isClosed()) return { total: 0, index: 0 };
-    return page.evaluate(
-      ({ query, index }) => {
-        const needle = query.toLowerCase();
-        const textTypes = new Set(["text", "search", "url", "password", "email", "number", "tel"]);
-        type Hit =
-          | { kind: "text"; node: Text; start: number; end: number }
-          | { kind: "field"; element: HTMLInputElement | HTMLTextAreaElement; start: number; end: number };
-        const hits: Hit[] = [];
-
-        function skipped(element: Element): boolean {
-          for (let current: Element | null = element; current; current = current.parentElement) {
-            const tag = current.tagName;
-            if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEMPLATE") return true;
-            const style = getComputedStyle(current);
-            if (style.display === "none" || style.visibility === "hidden") return true;
-          }
-          return false;
-        }
-
-        function add(haystack: string, push: (start: number, end: number) => void): void {
-          if (needle.length === 0) return;
-          let from = 0;
-          while (from <= haystack.length) {
-            const at = haystack.indexOf(needle, from);
-            if (at < 0) return;
-            push(at, at + needle.length);
-            from = at + needle.length;
-          }
-        }
-
-        function visit(node: Node): void {
-          if (node instanceof Element) {
-            if (skipped(node)) return;
-            if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
-              if (node instanceof HTMLTextAreaElement || textTypes.has(node.type)) {
-                add(node.value.toLowerCase(), (start, end) => hits.push({ kind: "field", element: node, start, end }));
-              }
-              return;
-            }
-          } else if (node instanceof Text) {
-            add(node.data.toLowerCase(), (start, end) => hits.push({ kind: "text", node, start, end }));
-          }
-          for (const child of node.childNodes) visit(child);
-        }
-
-        function reveal(rect: DOMRect): void {
-          const viewW = window.innerWidth;
-          const viewH = window.innerHeight;
-          const root = document.documentElement;
-          const maxX = Math.max(0, root.scrollWidth - viewW);
-          const maxY = Math.max(0, root.scrollHeight - viewH);
-          let x = window.scrollX;
-          let y = window.scrollY;
-          const left = rect.left + x;
-          const top = rect.top + y;
-          const right = left + Math.max(rect.width, 0);
-          const bottom = top + Math.max(rect.height, 0);
-          if (rect.width >= viewW) x = left;
-          else if (left < x) x = left;
-          else if (right > x + viewW) x = right - viewW;
-          if (rect.height >= viewH) y = top;
-          else if (top < y) y = top;
-          else if (bottom > y + viewH) y = bottom - viewH;
-          const nextX = Math.min(Math.max(0, Math.round(x)), maxX);
-          const nextY = Math.min(Math.max(0, Math.round(y)), maxY);
-          window.scrollTo(nextX, nextY);
-        }
-
-        if (document.body) visit(document.body);
-        window.getSelection()?.removeAllRanges();
-        if (hits.length === 0) return { total: 0, index: 0 };
-        let chosen = index;
-        if (chosen > hits.length) chosen = 1;
-        else if (chosen < 1) chosen = hits.length;
-        const hit = hits[chosen - 1];
-        if (!hit) return { total: hits.length, index: 0 };
-        if (hit.kind === "text") {
-          const range = document.createRange();
-          range.setStart(hit.node, hit.start);
-          range.setEnd(hit.node, hit.end);
-          const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
-          reveal(rect);
-          window.getSelection()?.addRange(range);
-        } else {
-          reveal(hit.element.getBoundingClientRect());
-          try {
-            hit.element.setSelectionRange(hit.start, hit.end);
-          } catch {
-            // Some input types cannot select a range. The match is still scrolled into view.
-          }
-        }
-        return { total: hits.length, index: chosen };
-      },
-      { query, index },
-    );
+    return page.evaluate(findRendered, { query, index });
   }
 
   async clearFind(id: number): Promise<void> {
-    const page = this.slots.get(id)?.page;
-    if (!page || page.isClosed()) return;
-    await page.evaluate(() => {
-      window.getSelection()?.removeAllRanges();
-      const active = document.activeElement;
-      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
-        const at = active.selectionStart ?? 0;
-        active.setSelectionRange(at, at);
-      }
-    });
+    await this.find(id, "", 0);
   }
 
   async move(id: number, x: number, y: number, modifiers: readonly string[]): Promise<void> {
@@ -757,7 +653,7 @@ export class RemoteSession {
     this.credentials.clear();
   }
 
-  private noteRoute(work: Promise<void>): void {
+  private noteRoute(work: Promise<unknown>): void {
     this.routeActive += 1;
     void work.finally(() => {
       this.routeActive -= 1;
@@ -778,94 +674,91 @@ export class RemoteSession {
 
   private async handleRoute(route: Route): Promise<void> {
     try {
-      const request = route.request();
-      if (!allowedTarget(request.url())) {
-        await route.abort();
-        return;
-      }
-      // Only document navigations on this server are fetched. A Basic 401 has to pause
-      // here, before the page paints, so AUTH can resolve without joining the command queue.
-      // Other http(s) pages load in Chromium, including their redirects and subresources.
-      const onServer = sameServer(request.url(), this.origin);
-      if (!this.authenticate || !onServer || !httpDocument(request.url(), request.resourceType())) {
-        await this.continueRequest(route);
-        return;
-      }
-      await this.fulfillDocument(route);
+      if (allowedTarget(route.request().url())) await route.continue();
+      else await route.abort();
     } catch {
       await route.abort().catch(() => {});
     }
   }
 
-  private async continueRequest(route: Route): Promise<void> {
-    const request = route.request();
-    if (!this.authenticate) {
-      await route.continue();
-      return;
-    }
-    let origin = "";
-    try {
-      origin = new URL(request.url()).origin;
-    } catch {
-      await route.continue();
-      return;
-    }
-    const authorization = this.credentials.get(origin);
-    if (!authorization) {
-      await route.continue();
-      return;
-    }
-    await route.continue({ headers: { ...request.headers(), authorization } });
-  }
+  // Inspect each document hop in Chromium. A header override applies to just
+  // one request, so even a redirect after successful sign-in gets a fresh check.
+  private async watchDocuments(page: Page, client: CDPSession): Promise<void> {
+    const attempts = new Map<string, string>();
+    const retries = new Map<string, { url: string; header: string }>();
+    client.on("Fetch.requestPaused", (event) => {
+      const { requestId, request, responseStatusCode, redirectedRequestId } = event;
+      const proceed = () => client.send("Fetch.continueRequest", { requestId });
+      const handle = async () => {
+        if (!this.authenticate || this.closed) return proceed();
+        const origin = new URL(request.url).origin;
+        if (responseStatusCode === undefined && !event.responseErrorReason) {
+          const retry = redirectedRequestId && retries.get(redirectedRequestId);
+          if (redirectedRequestId) retries.delete(redirectedRequestId);
+          const header = retry && retry.url === request.url ? retry.header : this.credentials.get(origin);
+          if (!header) return proceed();
+          attempts.set(requestId, header);
+          const headers = Object.entries(request.headers)
+            .filter(([name]) => name.toLowerCase() !== "authorization")
+            .map(([name, value]) => ({ name, value: String(value) }));
+          headers.push({ name: "Authorization", value: header });
+          return client.send("Fetch.continueRequest", { requestId, headers });
+        }
 
-  private async fulfillDocument(route: Route): Promise<void> {
-    const request = route.request();
-    const origin = new URL(request.url()).origin;
-    const cached = this.credentials.get(origin);
-    const first = cached
-      ? await route.fetch({ headers: { ...request.headers(), authorization: cached } })
-      : await route.fetch();
-    const challenge = basicRealm(first.headers()["www-authenticate"]);
-    if (first.status() !== 401 || challenge === null || this.closed) {
-      await route.fulfill({ response: first });
-      return;
-    }
-    if (cached) this.credentials.delete(origin);
-    const pageId = this.requestPageId(request);
-    if (pageId === null) {
-      await route.fulfill({ response: first });
-      return;
-    }
-    // The sign-in dialog can stay open longer than the navigation budget.
-    // Pause that timer for the challenge, then allow a fresh budget for the load.
-    this.clearNavTimer();
-    let authorization: string | null;
-    try {
-      authorization = await this.hooks.onBasicChallenge(pageId, challenge);
-    } finally {
-      this.armNavTimer();
-    }
-    if (!authorization || this.closed) {
-      await route.fulfill({ response: first });
-      return;
-    }
-    const second = await route.fetch({
-      headers: { ...request.headers(), authorization },
+        const sent = attempts.get(requestId);
+        attempts.delete(requestId);
+        if (sent) {
+          if (responseStatusCode === 401) {
+            if (this.credentials.get(origin) === sent) this.credentials.delete(origin);
+          } else if (responseStatusCode !== undefined && responseStatusCode < 400) {
+            this.credentials.set(origin, sent);
+          }
+          return proceed();
+        }
+        if (responseStatusCode !== 401) return proceed();
+        const realm = event.responseHeaders
+          ?.filter(({ name }) => name.toLowerCase() === "www-authenticate")
+          .map(({ value }) => basicRealm(value))
+          .find((value) => value !== null);
+        const pageId = this.idOf(page);
+        if (realm == null || pageId === null) return proceed();
+
+        this.authWaits++;
+        this.clearNavTimer();
+        let header: string | null;
+        try {
+          header = await this.hooks.onBasicChallenge(pageId, origin, realm);
+        } finally {
+          this.authWaits--;
+          this.armNavTimer();
+        }
+        if (!header || this.closed || !this.authenticate) return proceed();
+        // An internal 307 keeps Chromium's original method, body, cookies and
+        // navigation history. Only its immediate same-URL successor can retry.
+        retries.set(requestId, { url: request.url, header });
+        return client.send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: 307,
+          responseHeaders: [
+            { name: "Location", value: request.url },
+            { name: "Content-Length", value: "0" },
+            { name: "Cache-Control", value: "no-store" },
+          ],
+          body: "",
+        });
+      };
+      this.noteRoute(handle().catch(async () => {
+        attempts.delete(requestId);
+        retries.delete(requestId);
+        await client.send("Fetch.failRequest", { requestId, errorReason: "Failed" }).catch(() => {});
+      }));
     });
-    if (second.status() === 401) {
-      await route.fulfill({ response: second });
-      return;
-    }
-    this.credentials.set(origin, authorization);
-    await route.fulfill({ response: second });
-  }
-
-  private requestPageId(request: { frame(): { page(): Page } }): number | null {
-    try {
-      return this.idOf(request.frame().page());
-    } catch {
-      return null;
-    }
+    await client.send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "http*://*", resourceType: "Document", requestStage: "Request" },
+        { urlPattern: "http*://*", resourceType: "Document", requestStage: "Response" },
+      ],
+    });
   }
 
   private async attach(width: number, height: number, scale: number): Promise<void> {
@@ -882,7 +775,7 @@ export class RemoteSession {
       this.noteRoute(pending);
       return pending;
     });
-    context.on("page", (page) => this.observe(page));
+    context.on("page", (page) => void this.observe(page));
     this.context = context;
     this.scale = scale;
     if (this.watchChanges) await this.ensureWatch();
@@ -933,6 +826,7 @@ export class RemoteSession {
     if (!client) {
       client = await page.context().newCDPSession(page);
       this.identityClients.set(page, client);
+      await this.watchDocuments(page, client);
     }
     const version = this.browser.version();
     await client.send("Emulation.setUserAgentOverride", {
@@ -941,10 +835,11 @@ export class RemoteSession {
     });
   }
 
-  private observe(page: Page): void {
+  private async observe(page: Page): Promise<void> {
     if (!(this.creating > 0 || this.owned.has(page))) void this.applyChromeIdentity(page).catch(() => {});
     if (this.closed || this.creating > 0 || this.owned.has(page) || this.idOf(page) !== null) return;
-    const opener = page.opener();
+    const opener = await page.opener().catch(() => null);
+    if (this.closed || page.isClosed()) return;
     this.hooks.onForeignPage(page, opener ? this.idOf(opener) : null);
   }
 
@@ -987,7 +882,7 @@ export class RemoteSession {
   }
 
   private armNavTimer(): void {
-    if (!this.navReject || this.navTimer !== null) return;
+    if (!this.navReject || this.navTimer !== null || this.authWaits > 0) return;
     const generation = this.navGeneration;
     this.navTimer = setTimeout(() => {
       if (generation !== this.navGeneration) return;
@@ -1005,7 +900,7 @@ export class RemoteSession {
   }
 
   // Playwright's own timeout stays off (timeout 0) so only this timer runs.
-  // fulfillDocument clears it while a Basic challenge is waiting.
+  // Pause it while any Basic challenge is waiting.
   private async withNavTimeout(work: () => Promise<unknown>): Promise<void> {
     let rejectTimer: ((error: Error) => void) | null = null;
     const timed = new Promise<never>((_, reject) => {

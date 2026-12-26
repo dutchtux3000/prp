@@ -337,3 +337,89 @@ test("blocks a popup from the settings dialog", async () => {
     await browser.close();
   }
 }, 20_000);
+
+test("validates pipelined page commands in wire order", async () => {
+  const client = await openedClient();
+  try {
+    await handshake(client);
+    client.send("NEWPAGE");
+    client.send("NAV 1 /tests/search");
+    client.send("CLOSE 0");
+    client.send("CLOSE 1");
+    client.send("REFRESH 0");
+    client.send("LIST");
+    await client.waitFor(() => messages(client.events).filter((m) => m.kind === "pages").length === 2);
+    const replies = messages(client.events);
+    expect(replies.some((m) => m.kind === "status" && m.pageId === 1 && !m.loading && m.url.endsWith("/tests/search"))).toBe(true);
+    expect(replies.flatMap((m) => m.kind === "error" ? [m.text] : [])).toEqual([
+      "cannot close the last page",
+      "unknown page",
+    ]);
+  } finally {
+    client.close();
+  }
+}, 20_000);
+
+test("samepage follows browser links without requiring multipage", async () => {
+  const client = await openedClient();
+  try {
+    await handshake(client, "scroll newpage", "samepage");
+    client.send("NAV 0 /tests/popup");
+    await clickArea(client, 0, "/tests/popup-child");
+    await client.waitFor(() => messages(client.events).some((m) =>
+      m.kind === "status" && !m.loading && m.url.endsWith("/tests/popup-child")));
+    expect(messages(client.events).filter((m) => m.kind === "page")).toHaveLength(1);
+  } finally {
+    client.close();
+  }
+}, 20_000);
+
+test("samepage uses the actual opener even at the eight-page limit", async () => {
+  const first = await openedClient();
+  try {
+    await handshake(first, "scroll multipage newpage resume");
+    for (let i = 1; i < 8; i++) first.send("NEWPAGE");
+    await first.waitFor(() => messages(first.events).some((m) => m.kind === "status" && m.pageId === 7));
+    const session = messages(first.events).find((m) => m.kind === "session");
+    if (session?.kind !== "session") throw new Error("missing session");
+    first.close();
+    await first.waitFor(() => first.closed !== null);
+    const client = await openedClient();
+    try {
+      client.send(`HELLO 1 320 240 1 ${session.sessionId}`);
+      client.send("FEATURES scroll multipage newpage resume");
+      client.send("PREFER newpage samepage");
+      client.send("READY");
+      client.send("NAV 7 /tests/popup");
+      await clickArea(client, 7, "/tests/popup-child");
+      await client.waitFor(() => messages(client.events).some((m) =>
+        m.kind === "status" && !m.loading && m.url.endsWith("/tests/popup-child")));
+      expect(messages(client.events).filter((m) => m.kind === "page")).toHaveLength(8);
+      expect(messages(client.events).find((m) => m.kind === "status" && m.url.endsWith("/tests/popup-child"))).toMatchObject({ pageId: 7 });
+    } finally {
+      client.close();
+    }
+  } finally {
+    first.close();
+  }
+}, 20_000);
+
+for (const policy of ["allow", "block"]) {
+  test(`newpage ${policy} without multipage cannot create pages`, async () => {
+    const client = await openedClient();
+    try {
+      await handshake(client, "scroll newpage", policy);
+      client.send("NAV 0 /tests/popup");
+      await clickArea(client, 0, "/tests/popup-child");
+      client.send("NEWPAGE");
+      client.send("LIST");
+      await client.waitFor(() => messages(client.events).some((m) => m.kind === "pages"));
+      const replies = messages(client.events);
+      expect(replies.filter((m) => m.kind === "error")).toMatchObject([{ text: "multipage is not negotiated" }]);
+      expect(replies.find((m) => m.kind === "pages")).toEqual({ kind: "pages", count: 1 });
+      expect(replies.some((m) => m.kind === "page" && m.pageId !== 0)).toBe(false);
+    } finally {
+      client.close();
+    }
+  }, 20_000);
+}

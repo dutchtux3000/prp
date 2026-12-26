@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium } from "playwright";
-import { chromeUserAgent } from "../src/server/browser";
+import { BrowserPool, chromeUserAgent } from "../src/server/browser";
 import { PINNED_CHROMIUM } from "../src/server/runtime";
 import { resolveNavigation } from "../src/server/session";
 import { startServer, type RunningServer } from "../src/server/serve";
@@ -780,5 +780,58 @@ test("draws map boxes and uses a hand on links and a caret on fields", async () 
     expect(await page.evaluate(() => getComputedStyle(document.querySelector("#screen") as HTMLElement).cursor)).toBe("text");
   } finally {
     await browser.close();
+  }
+}, 20_000);
+
+test("uses decimal PREFER scale when HELLO omits zoom", async () => {
+  const client = await openedClient();
+  try {
+    client.send("HELLO 1 320 240");
+    client.send("PREFER scale 1.5");
+    client.send("READY");
+    client.send("NAV 0 /tests/fixture");
+    await client.waitFor(() => fixtureFrame(client.events) !== undefined);
+    expect(messages(client.events).filter((message) => message.kind === "error")).toEqual([]);
+    const frame = fixtureFrame(client.events)!;
+    const image = decodePng(frame.bytes);
+    expect(rgba(image, 119, 40)).toEqual([255, 0, 0, 255]);
+    expect(rgba(image, 120, 40)).toEqual([255, 255, 255, 255]);
+  } finally {
+    client.close();
+  }
+}, 20_000);
+
+test("reports capture failures and recovers with a complete snapshot", async () => {
+  class FailingCapturePool extends BrowserPool {
+    override async open(...args: Parameters<BrowserPool["open"]>) {
+      const remote = await server.pool.open(...args);
+      const capture = remote.capture.bind(remote);
+      let calls = 0;
+      remote.capture = async (id) => {
+        if (++calls === 2) throw new Error("simulated failure");
+        return capture(id);
+      };
+      return remote;
+    }
+  }
+  const isolated = await startServer({ port: 0, pool: new FailingCapturePool(), loadDelayMs: 0 });
+  const client = new PrpClient(isolated.origin.replace("http", "ws") + "/prp");
+  try {
+    await client.open();
+    client.send("HELLO 1 320 240");
+    client.send("FEATURES partial");
+    client.send("READY");
+    client.send("REFRESH 0");
+    client.send("REFRESH 0");
+    client.send("LIST");
+    await client.waitFor(() => messages(client.events).some((m) => m.kind === "pages"));
+    const replies = messages(client.events);
+    const at = replies.findIndex((m) => m.kind === "error");
+    expect(replies[at]).toEqual({ kind: "error", pageId: 0, text: "snapshot failed" });
+    expect(replies[at + 1]).toMatchObject({ kind: "status", pageId: 0, loading: 0 });
+    expect(client.events.filter((e) => e.type === "frame" && !e.partial)).toHaveLength(2);
+  } finally {
+    client.close();
+    await isolated.stop();
   }
 }, 20_000);

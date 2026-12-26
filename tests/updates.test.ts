@@ -221,3 +221,26 @@ test("shows a changed page from the web client", async () => {
     await browser.close();
   }
 }, 20_000);
+
+test("keeps a delayed edit on page 0 while page 1 waits for authentication", async () => {
+  const client = await openedClient();
+  try {
+    await handshake(client, "scroll updates auth multipage", "on");
+    await openUpdates(client);
+    client.send("NEWPAGE");
+    await client.waitFor(() => messages(client.events).some((m) => m.kind === "status" && m.pageId === 1));
+    client.send("CLICK 0 140 34");
+    client.send("NAV 1 /tests/auth");
+    await client.waitFor(() => messages(client.events).some((m) => m.kind === "authreq"));
+    await Bun.sleep(650);
+    client.send("AUTH 1 basic");
+    await client.waitFor(() => messages(client.events).some((m) => m.kind === "changed" && m.pageId === 0));
+    const at = client.events.findIndex((e) => e.type === "message" && e.message.kind === "changed");
+    await client.waitFor(() => client.events.slice(at).some((e) => e.type === "frame" && e.pageId === 0));
+    const frame = client.events.slice(at).find((e) => e.type === "frame" && e.pageId === 0);
+    if (frame?.type !== "frame") throw new Error("missing page 0 update");
+    expect(rgba(decodePng(frame.bytes), 40, 40)).toEqual([0, 0, 255, 255]);
+  } finally {
+    client.close();
+  }
+}, 20_000);

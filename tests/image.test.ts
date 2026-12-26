@@ -189,3 +189,10 @@ test("encodes a still gif and keeps exact colors under 256", () => {
   expect(ditherMode("d")).toBe("d");
   expect(ditherMode("p")).toBe("p");
 });
+
+test("rounds luminance before the monochrome threshold", () => {
+  const values = new Uint8Array([128, 128, 128, 255, 127, 128, 128, 255, 128, 127, 128, 255]);
+  expect([...reduceColors(values, 3, 1, 2, "n")]).toEqual([
+    255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255,
+  ]);
+});

@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { authResponse } from "./auth";
 import { searchPrefix } from "./location";
 import { BrowserPool } from "./browser";
@@ -34,6 +35,8 @@ export type ServerOptions = {
   resumeTtlMs?: number;
   loadDelayMs?: number;
   searchEngine?: string;
+  trustedProxy?: string;
+  publicOrigin?: string;
   pool?: BrowserPool;
 };
 
@@ -89,6 +92,14 @@ function html(body: string, contentType: string): Response {
 
 export async function startServer(options: ServerOptions = {}): Promise<RunningServer> {
   assertPinnedRuntime();
+  const { trustedProxy, publicOrigin } = options;
+  if (trustedProxy !== undefined || publicOrigin !== undefined) {
+    if (!trustedProxy || !isIP(trustedProxy)) throw new Error("PRP_TRUSTED_PROXY must be a proxy IP address");
+    if (!publicOrigin || !URL.canParse(publicOrigin) || !/^https?:\/\//.test(publicOrigin)
+      || new URL(publicOrigin).origin !== publicOrigin) {
+      throw new Error("PRP_PUBLIC_ORIGIN must be a canonical HTTP(S) origin without a trailing slash");
+    }
+  }
   const search = searchPrefix(options.searchEngine);
   const pool = options.pool ?? new BrowserPool();
   const ownsPool = options.pool === undefined;
@@ -119,8 +130,9 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           return new Response("expected websocket", { status: 426 });
         }
         const originHeader = req.headers.get("origin");
-        const expected = `http://${url.host}`;
-        if (originHeader && originHeader !== expected) {
+        const expected = publicOrigin ?? `http://${url.host}`;
+        if ((trustedProxy && server.requestIP(req)?.address !== trustedProxy)
+          || (originHeader !== null && originHeader !== expected)) {
           return new Response("forbidden", { status: 403 });
         }
         const data: SocketData = {};
@@ -172,7 +184,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       idleTimeout: 120,
       maxPayloadLength: 1024 * 1024,
       open(ws) {
-        const origin = `http://${originHost}:${server.port}`;
+        const origin = publicOrigin ?? `http://${originHost}:${server.port}`;
         const outbound = new Outbound(ws);
         const session = new PrpSession(
           outbound,

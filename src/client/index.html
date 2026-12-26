@@ -21,6 +21,7 @@
       <button id="refresh" type="button" disabled>Refresh</button>
       <button id="probe" type="button" disabled>Test PNG</button>
       <button id="reconnect" type="button">Reconnect</button>
+      <button id="quit" type="button" disabled title="End this session and close all remote pages">Quit</button>
       <button id="network-open" type="button" aria-expanded="false" aria-controls="network">Network</button>
     </header>
     <form id="find">
@@ -65,6 +66,7 @@
           <label><input id="network-in" type="checkbox" checked> In</label>
           <label><input id="network-out" type="checkbox" checked> Out</label>
           <label><input id="network-images" type="checkbox" checked> Images</label>
+          <label><input id="network-auth" type="checkbox" autocomplete="off"> Show passwords and realms</label>
         </div>
         <button id="network-clear" type="button">Clear</button>
       </div>

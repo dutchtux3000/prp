@@ -15,8 +15,10 @@ export type ResumedBrowser = {
   scale: number;
 };
 
+type Release = (reason: string) => Promise<void>;
+
 export type ResumeAction =
-  | { action: "hold"; release: () => Promise<void> }
+  | { action: "hold"; release: Release }
   | { action: "park" }
   | { action: "discard" };
 
@@ -29,7 +31,7 @@ type Entry = {
   drain: Promise<void>;
   expiresAt: number | null;
   timer: ReturnType<typeof setTimeout> | null;
-  release: (() => Promise<void>) | null;
+  release: Release | null;
   claim: Promise<void>;
 };
 
@@ -42,7 +44,7 @@ export class ResumeRegistry {
     return this.entries.has(id);
   }
 
-  remember(id: string, origin: string, remote: RemoteSession, release: () => Promise<void>): void {
+  remember(id: string, origin: string, remote: RemoteSession, release: Release): void {
     this.entries.set(id, {
       id,
       origin,
@@ -78,7 +80,7 @@ export class ResumeRegistry {
     }, this.ttlMs);
   }
 
-  hold(id: string, release: () => Promise<void>, pages: Map<number, ResumedPage>, scale: number): void {
+  hold(id: string, release: Release, pages: Map<number, ResumedPage>, scale: number): void {
     const entry = this.entries.get(id);
     if (!entry) return;
     if (entry.timer) clearTimeout(entry.timer);
@@ -94,6 +96,7 @@ export class ResumeRegistry {
     id: string,
     origin: string,
     decide: (held: ResumedBrowser) => ResumeAction,
+    reason = "resumed",
   ): Promise<ResumedBrowser | null> {
     const entry = this.entries.get(id);
     if (!entry || entry.origin !== origin) return null;
@@ -115,7 +118,7 @@ export class ResumeRegistry {
         entry.timer = null;
       }
       entry.expiresAt = null;
-      if (entry.release) await entry.release();
+      if (entry.release) await entry.release(reason);
       await entry.drain;
       if (!this.entries.has(id)) return null;
       const held = { remote: entry.remote, pages: entry.pages, scale: entry.scale };
@@ -133,6 +136,12 @@ export class ResumeRegistry {
     } finally {
       releaseClaim();
     }
+  }
+
+  async discardFailedResume(id: string, origin: string): Promise<void> {
+    // Serialize with takeovers and wait for any parked commands before disposal.
+    const held = await this.claim(id, origin, () => ({ action: "discard" }), "resume failed");
+    await held?.remote.close().catch(() => {});
   }
 
   discard(id: string): void {

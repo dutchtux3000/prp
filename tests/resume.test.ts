@@ -344,3 +344,56 @@ test("reconnects the web client on the same session", async () => {
     await browser.close();
   }
 }, 20_000);
+
+test("a failed format negotiation discards the parked session", async () => {
+  const first = await openedClient();
+  try {
+    await handshake(first);
+    const hello = `HELLO 1 320 240 1 ${sessionIdOf(first)}`;
+    first.close();
+    await first.waitFor(() => first.closed !== null);
+    for (const [format, error] of [["ab8", "no common image format"], ["png", "resume failed"]]) {
+      const next = await openedClient();
+      try {
+        next.send(hello);
+        next.send("FEATURES resume");
+        next.send(`FORMATS ${format}`);
+        next.send("READY");
+        await next.waitFor(() => messages(next.events).some((m) => m.kind === "error" || m.kind === "session"));
+        expect(messages(next.events)[0]).toMatchObject({ kind: "error", text: error });
+      } finally {
+        next.close();
+      }
+    }
+  } finally {
+    first.close();
+  }
+}, 20_000);
+
+test("enabling updates on resume watches the loaded document without reload", async () => {
+  const first = await openedClient();
+  try {
+    await handshake(first, "scroll resume updates");
+    first.send("NAV 0 /tests/updates");
+    await first.waitFor(() => messages(first.events).some((m) =>
+      m.kind === "status" && !m.loading && m.url.endsWith("/tests/updates")));
+    first.close();
+    await first.waitFor(() => first.closed !== null);
+    const next = await openedClient();
+    try {
+      next.send(`HELLO 1 320 240 1 ${sessionIdOf(first)}`);
+      next.send("FEATURES scroll resume updates");
+      next.send("PREFER updates on");
+      next.send("READY");
+      await next.waitFor(() => messages(next.events).some((m) => m.kind === "status" && !m.loading));
+      next.send("CLICK 0 120 30");
+      await next.waitFor(() => messages(next.events).some((m) => m.kind === "changed"));
+      await next.waitFor(() => frames(next.events).length >= 3);
+      expect(rgba(decodePng(frames(next.events).at(-1)!.bytes), 40, 40)).toEqual([0, 0, 255, 255]);
+    } finally {
+      next.close();
+    }
+  } finally {
+    first.close();
+  }
+}, 20_000);

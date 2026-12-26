@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chromium } from "playwright";
+import { chromium, type FileChooser } from "playwright";
 import type { InboundEvent } from "../src/protocol/messages";
 import { HELLO_TEXT } from "../src/server/files";
 import { startServer, type RunningServer } from "../src/server/serve";
-import { filenameFromDisposition, MAX_UPLOAD_BYTES } from "../src/server/uploads";
+import { filenameFromDisposition, MAX_UPLOAD_BYTES, UploadRegistry, uploadResponse } from "../src/server/uploads";
 import { decodePng, rgba } from "./png";
 import { PrpClient } from "./socket";
 
@@ -170,7 +170,33 @@ test("delete cancels the chooser", async () => {
   }
 }, 20_000);
 
-test("aborting the post cancels the chooser", async () => {
+test("cancelling a pending read discards bytes already read and revokes the grant", async () => {
+  const assignments: unknown[] = [];
+  const chooser = {
+    async setFiles(files: unknown) {
+      assignments.push(files);
+    },
+  } as FileChooser;
+  const registry = new UploadRegistry();
+  const grant = registry.claim({}, 0, chooser, () => {});
+  const controller = new AbortController();
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(new Uint8Array([1, 2]));
+    },
+    pull() {
+      // The first chunk has been consumed and the handler is waiting for more.
+      queueMicrotask(() => controller.abort());
+    },
+  });
+  const request = new Request(new URL(grant.url, server.origin), { method: "POST", body, signal: controller.signal });
+  const response = await uploadResponse(grant, request);
+  expect(response.status).toBe(499);
+  expect(assignments).toEqual([[]]);
+  expect(registry.take(grant.id)).toBeNull();
+}, 20_000);
+
+test("aborting the post after a partial body cancels the chooser", async () => {
   const client = await openedClient();
   try {
     await handshake(client);
@@ -182,6 +208,9 @@ test("aborting the post cancels the chooser", async () => {
     const controller = new AbortController();
     let release = () => {};
     const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new Uint8Array([1, 2]));
+      },
       pull() {
         return new Promise<void>((resolve) => {
           release = resolve;
@@ -308,4 +337,16 @@ test("uploads a file from the web client", async () => {
   } finally {
     await browser.close();
   }
+}, 20_000);
+
+test("a detached upload input cannot report successful assignment", async () => {
+  const registry = new UploadRegistry();
+  const chooser = {
+    async setFiles() { throw new Error("detached input"); },
+  } as unknown as FileChooser;
+  const grant = registry.claim({}, 0, chooser, () => {});
+  const request = new Request(new URL(grant.url, server.origin), { method: "POST", body: "payload" });
+  expect((await uploadResponse(grant, request)).status).toBe(500);
+  expect(registry.take(grant.id)).toBeNull();
+  expect(filenameFromDisposition('attachment; filename=""')).toBe("upload");
 }, 20_000);

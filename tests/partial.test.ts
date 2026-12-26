@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium } from "playwright";
 import type { InboundEvent } from "../src/protocol/messages";
+import { decodeGif } from "../src/server/gif";
 import { startServer, type RunningServer } from "../src/server/serve";
 import { cropRgba, decodePng, dirtyRect, encodePng } from "../src/server/png";
 import { rgba } from "./png";
@@ -202,5 +203,50 @@ test("composites a partial frame on the displayed canvas", async () => {
     });
   } finally {
     await browser.close();
+  }
+}, 20_000);
+
+test("dithered patches composite to the same pixels as a full viewport", async () => {
+  for (const format of ["png", "gif"]) {
+    for (const dither of ["d", "p"]) {
+      const client = await openedClient();
+      try {
+        // Fractional zoom moves the patch off the 4x4 ordered dither grid.
+        client.send("HELLO 1 349 259 1.07");
+        client.send("FEATURES partial");
+        client.send(`FORMATS ${format}`);
+        client.send("PREFER colors 216");
+        client.send(`PREFER dither ${dither}`);
+        client.send("READY");
+        client.send("NAV 0 /tests/fixture");
+        const decode = format === "png" ? decodePng : decodeGif;
+        async function snapshot(command: string) {
+          const start = client.events.length;
+          client.send(command);
+          await client.waitFor(() => messages(client.events.slice(start)).some((m) =>
+            m.kind === "status" && !m.loading && m.url.endsWith("/tests/fixture")));
+          const frame = newestFrame(client.events.slice(start));
+          if (!frame) throw new Error("missing frame for " + command);
+          return frame;
+        }
+        await client.waitFor(() => messages(client.events).some((m) =>
+          m.kind === "status" && !m.loading && m.url.endsWith("/tests/fixture")));
+        const view = "VIEW 0 349 259";
+        const base = decode((await snapshot(view)).bytes);
+        const patch = await snapshot("CLICK 0 160 110");
+        expect(patch.partial).toBe(true);
+        const pixels = decode(patch.bytes).data;
+        const stride = patch.width * 4;
+        for (let row = 0; row < patch.height; row++) {
+          const offset = ((patch.y! + row) * base.width + patch.x!) * 4;
+          base.data.set(pixels.subarray(row * stride, (row + 1) * stride), offset);
+        }
+        const full = await snapshot(view);
+        expect(full.partial).toBe(false);
+        expect(Buffer.from(base.data).equals(decode(full.bytes).data)).toBe(true);
+      } finally {
+        client.close();
+      }
+    }
   }
 }, 20_000);

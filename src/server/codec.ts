@@ -1,5 +1,5 @@
 import { encode } from "jpeg-js";
-import { encodeGif } from "./gif";
+import { encodeGif, encodeGifPixels, gifPixels } from "./gif";
 import type { ColorCount, Dither } from "./palette";
 import { reduceColors } from "./palette";
 import { decodePng, encodePng, pngSize } from "./png";
@@ -65,23 +65,20 @@ export function transcodePng(png: Uint8Array, options: FrameOptions): { format: 
     const size = pngSize(png);
     return { format: "png", bytes: png, width: size.width, height: size.height };
   }
-  const image = decodePng(png);
-  if (options.format === "gif") {
-    return {
-      format: "gif",
-      bytes: encodeGif(image.data, image.width, image.height, options.colors, options.dither),
-      width: image.width,
-      height: image.height,
-    };
-  }
-  const pixels = options.colors === null ? image.data : reduceColors(image.data, image.width, image.height, options.colors, options.dither);
-  if (options.format === "jpeg") {
-    return {
-      format: "jpeg",
-      bytes: encodeJpeg(pixels, image.width, image.height, options.quality),
-      width: image.width,
-      height: image.height,
-    };
-  }
-  return { format: "png", bytes: encodePng(image.width, image.height, pixels), width: image.width, height: image.height };
+  const { data, width, height } = decodePng(png);
+  const pixels = framePixels(data, width, height, options);
+  return { format: options.format, bytes: encodePixels(pixels, width, height, options), width, height };
+}
+
+// Reduce the whole viewport before diffing. Ordered dithering uses viewport
+// coordinates and Floyd–Steinberg can propagate a change beyond its source.
+export function framePixels(data: Uint8Array, width: number, height: number, options: FrameOptions): Uint8Array {
+  if (options.format === "gif") return gifPixels(data, width, height, options.colors, options.dither);
+  return options.colors === null ? data : reduceColors(data, width, height, options.colors, options.dither);
+}
+
+export function encodePixels(pixels: Uint8Array, width: number, height: number, options: FrameOptions): Uint8Array {
+  if (options.format === "gif") return encodeGifPixels(pixels, width, height);
+  if (options.format === "jpeg") return encodeJpeg(pixels, width, height, options.quality);
+  return encodePng(width, height, pixels);
 }

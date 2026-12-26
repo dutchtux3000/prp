@@ -374,3 +374,50 @@ test("shows the signed-in page after clicking Auth when updates are off", async 
     await browser.close();
   }
 }, 20_000);
+
+test("Basic credentials follow document origins across redirects and stay off subresources", async () => {
+  const client = await openedClient();
+  const seen: [string, string | null][] = [];
+  const secret = "member:two: words";
+  const header = basicHeader(secret);
+  const target = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    seen.push([new URL(req.url).pathname, req.headers.get("authorization")]);
+    return new Response("done");
+  } });
+  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+    const path = new URL(req.url).pathname;
+    const auth = req.headers.get("authorization");
+    seen.push([path, auth]);
+    if (path === "/leave") return Response.redirect(new URL("/final", target.url));
+    if (auth !== header || path === "/reject") {
+      return new Response("denied", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Other site"' } });
+    }
+    return new Response('<img src="/asset">', { headers: { "Content-Type": "text/html" } });
+  } });
+  try {
+    await handshake(client);
+    const loaded = (path: string) => client.waitFor(() => messages(client.events).some(
+      (m) => m.kind === "status" && !m.loading && m.url.endsWith(path)));
+    client.send(`NAV 0 ${site.url}private`);
+    expect((await waitAuth(client, 0)).realm).toBe("Other site");
+    client.send(`AUTH 0 basic ${secret}`);
+    await loaded("/private");
+    client.send(`NAV 0 ${site.url}leave`);
+    await loaded("/final");
+    client.send(`NAV 0 ${site.url}reject`);
+    await loaded("/reject");
+    expect(seen.filter(([path]) => path !== "/favicon.ico")).toEqual([
+      ["/private", null], ["/private", header], ["/asset", null],
+      ["/leave", header], ["/final", null], ["/reject", header],
+    ]);
+    const since = client.events.length;
+    client.send(`NAV 0 ${site.url}again`);
+    expect((await waitAuth(client, since)).realm).toBe("Other site");
+    client.send("AUTH 0 basic");
+    await loaded("/again");
+  } finally {
+    client.close();
+    site.stop(true);
+    target.stop(true);
+  }
+}, 20_000);
