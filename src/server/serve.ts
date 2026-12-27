@@ -162,10 +162,12 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
         if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
         const grant = downloads.take(transferId);
         if (!grant) return new Response("not found", { status: 404 });
-        // The body starts only after Chromium finishes the file, so this wait is idle.
+        // Playwright may wait for Chromium to finish before sending any bytes.
         server.timeout(req, 0);
         console.info("prp download stream");
-        return downloadResponse(grant, req, (cancelRemote) => downloads.stop(grant, cancelRemote));
+        return downloadResponse(grant, req, publicOrigin ?? listenerOrigin, (cancelRemote) =>
+          downloads.stop(grant, cancelRemote),
+        );
       }
       const uploadId = /^\/transfers\/upload\/([^/]+)$/.exec(url.pathname)?.[1];
       if (uploadId !== undefined) {
@@ -244,7 +246,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     if (ownsPool) await pool.stop();
     throw new Error("PRP requires a TCP listener");
   }
-  const listenerOrigin = `http://${originHost}:${port}`;
+  const listenerOrigin: string = `http://${originHost}:${port}`;
   return {
     port,
     hostname,

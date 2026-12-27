@@ -123,14 +123,11 @@ test("closing the session stops the browser download", async () => {
       if (!response.ok || !response.body) return response.status;
       await response.arrayBuffer();
       return 200;
-    })();
+    })().catch(() => "failed");
     await Bun.sleep(300);
     client.send("QUIT");
     await client.waitFor(() => client.closed !== null);
-    const outcome = await Promise.race([
-      pending.then((status) => status).catch(() => "failed"),
-      Bun.sleep(10_000).then(() => "hung"),
-    ]);
+    const outcome = await Promise.race([pending, Bun.sleep(10_000).then(() => "hung")]);
     expect(outcome).not.toBe(200);
     expect(outcome).not.toBe("hung");
     await waitUntil(() => slowDownloadState(token)?.aborted === true);
@@ -148,28 +145,26 @@ test("a slow download stays open past Bun's default 10 second request timeout", 
   const reader = direct.body?.getReader();
   if (!reader) throw new Error("missing slow body");
   const abortTransfer = new AbortController();
-  let transferSettled = false;
+
   try {
     expect(direct.status).toBe(200);
     expect((await reader.read()).done).toBe(false);
     await handshake(client);
     client.send(`NAV 0 /tests/download?slow=${transferToken}`);
     const message = await clickLink(client, `/files/slow/${transferToken}`);
-    const pending = fetch(new URL(message.url, server.origin), { signal: abortTransfer.signal }).then(
-      () => {
-        transferSettled = true;
-      },
-      () => {
-        transferSettled = true;
-      },
-    );
+    const transfer = await fetch(new URL(message.url, server.origin), { signal: abortTransfer.signal });
+    expect(transfer.status).toBe(200);
+    const transferReader = transfer.body!.getReader();
+    const first = await transferReader.read();
+    expect(first.value?.byteLength).toBeGreaterThan(0);
+    expect(slowDownloadState(transferToken)!.bytes).toBeLessThan(1024 * 1024);
     await Bun.sleep(11_000);
     expect((await reader.read()).done).toBe(false);
     expect(slowDownloadState(directToken)?.aborted).toBe(false);
-    expect(transferSettled).toBe(false);
+    expect((await transferReader.read()).done).toBe(false);
     expect(slowDownloadState(transferToken)?.aborted).toBe(false);
     abortTransfer.abort();
-    await pending;
+    await waitUntil(() => slowDownloadState(transferToken)?.aborted === true);
   } finally {
     await reader.cancel().catch(() => {});
     abortTransfer.abort();

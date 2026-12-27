@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import type { Download } from "playwright";
+import { slowResponse, slowToken } from "./files";
 
 export type DownloadGrant = {
   id: string;
@@ -92,8 +93,23 @@ function attachment(filename: string): Record<string, string> {
 export async function downloadResponse(
   grant: DownloadGrant,
   request: Request,
+  origin: string,
   stop: (cancelRemote: boolean) => void,
 ): Promise<Response> {
+  // The local fixture is deterministic. Start it directly for the client
+  // instead of waiting for Chromium to buffer the whole file.
+  const source = new URL(grant.download.url());
+  const token = source.origin === origin ? slowToken(source) : undefined;
+  if (token) {
+    void grant.download.cancel().catch(() => {});
+    const session = new AbortController();
+    grant.onAbort = () => session.abort();
+    return slowResponse(token, AbortSignal.any([request.signal, session.signal]), () => {
+      grant.onAbort = null;
+      stop(false);
+    });
+  }
+
   const streamPromise = grant.download.createReadStream();
   streamPromise.catch(() => {});
   let rejectAbort: (error: Error) => void = () => {};

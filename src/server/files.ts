@@ -29,37 +29,37 @@ function helloResponse(): Response {
   });
 }
 
-function slowResponse(token: string, signal: AbortSignal): Response {
+export function slowToken(url: URL): string | undefined {
+  return /^\/files\/slow\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname)?.[1];
+}
+
+export function slowResponse(token: string, signal: AbortSignal, onStop?: () => void): Response {
   const state: SlowState = { aborted: false, bytes: 0 };
   slowStates.set(token, state);
-  let sent = 0;
-  let timer: ReturnType<typeof setInterval> | null = null;
   const stop = (aborted: boolean) => {
-    if (timer) clearInterval(timer);
-    timer = null;
-    if (aborted) state.aborted = true;
+    state.aborted = aborted;
+    signal.removeEventListener("abort", abort);
+    onStop?.();
   };
-  signal.addEventListener("abort", () => stop(true), { once: true });
+  let abort: () => void;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      timer = setInterval(() => {
-        if (signal.aborted) {
-          stop(true);
-          try {
-            controller.close();
-          } catch {
-            // The consumer is already gone.
-          }
-          return;
-        }
-        controller.enqueue(new Uint8Array(SLOW_CHUNK));
-        sent += SLOW_CHUNK;
-        state.bytes = sent;
-        if (sent >= SLOW_LIMIT) {
-          stop(false);
-          controller.close();
-        }
-      }, SLOW_INTERVAL_MS);
+      abort = () => {
+        controller.error(signal.reason);
+        stop(true);
+      };
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+    },
+    async pull(controller) {
+      if (state.bytes > 0) await Bun.sleep(SLOW_INTERVAL_MS);
+      if (state.aborted) return;
+      controller.enqueue(new Uint8Array(SLOW_CHUNK));
+      state.bytes += SLOW_CHUNK;
+      if (state.bytes >= SLOW_LIMIT) {
+        controller.close();
+        stop(false);
+      }
     },
     cancel() {
       stop(true);
@@ -75,13 +75,13 @@ function slowResponse(token: string, signal: AbortSignal): Response {
 }
 
 export function fileResponse(url: URL, request: Request): Response | null {
-  const slow = /^\/files\/slow\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
-  const matched = url.pathname === "/files/hello.txt" || slow !== null;
+  const slow = slowToken(url);
+  const matched = url.pathname === "/files/hello.txt" || slow !== undefined;
   if (!matched) return null;
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("method not allowed", { status: 405 });
   }
   if (url.pathname === "/files/hello.txt") return helloResponse();
-  if (request.method === "HEAD" || !slow?.[1]) return new Response(null, { status: 404 });
-  return slowResponse(slow[1], request.signal);
+  if (request.method === "HEAD" || !slow) return new Response(null, { status: 404 });
+  return slowResponse(slow, request.signal);
 }
