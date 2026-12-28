@@ -1634,7 +1634,11 @@ findClear.addEventListener("click", () => {
   sendLine(`CLEAR ${activeId}`);
 });
 probeButton.addEventListener("click", () => {
-  if (!probeButton.disabled) sendLine(`TEST ${pictureFormat}`);
+  if (probeButton.disabled) return;
+  const page = currentPage();
+  const width = page?.viewWidth ?? viewWidth;
+  const height = page?.viewHeight ?? viewHeight;
+  sendLine(`TEST ${pictureFormat} ${width} ${height}`);
 });
 refreshButton.addEventListener("click", () => {
   if (!refreshButton.disabled) sendLine(`REFRESH ${activeId}`);

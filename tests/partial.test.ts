@@ -124,6 +124,22 @@ test("sends a dirty rectangle and a full frame after a viewport change", async (
     messages(client.events.slice(beforeRefresh)).some((message) => message.kind === "status" && message.loading === 0),
   );
   expect(frames(client.events.slice(beforeRefresh))).toHaveLength(0);
+  const beforeFull = client.events.length;
+  client.send("REFRESH 0 full");
+  await client.waitFor(() => {
+    const frame = newestFrame(client.events.slice(beforeFull));
+    return frame !== undefined && !frame.partial && frame.width === 320 && frame.height === 240;
+  });
+  const full = newestFrame(client.events.slice(beforeFull));
+  if (!full) throw new Error("missing full refresh");
+  expect(messages(client.events.slice(beforeFull)).some((message) => message.kind === "changed")).toBe(false);
+  expect(rgba(decodePng(full.bytes), 40, 40)).toEqual([0, 0, 255, 255]);
+  const afterFull = client.events.length;
+  client.send("REFRESH 0");
+  await client.waitFor(() =>
+    messages(client.events.slice(afterFull)).some((message) => message.kind === "status" && message.loading === 0),
+  );
+  expect(frames(client.events.slice(afterFull))).toHaveLength(0);
   const beforeView = client.events.length;
   client.send("VIEW 0 200 150");
   await client.waitFor(() => {

@@ -41,10 +41,10 @@ import {
   IMPLEMENTED_FORMATS,
   isFrameFormat,
   jpegQuality,
-  probeImage,
   transcodePng,
   type FrameFormat,
 } from "./codec";
+import { captureTestArticle, TEST_IMAGE_HEIGHT, TEST_IMAGE_WIDTH } from "./test-shot";
 import { resolveNavigation } from "./location";
 import { prefsForSession } from "./levels";
 import { cropRgba, decodePng, dirtyRect } from "./png";
@@ -560,8 +560,16 @@ export class PrpSession {
         this.send(formatError("unsupported format"));
         return;
       }
-      const image = probeImage(format);
-      this.outbound.pair(formatTest(message.format, image.width, image.height, image.bytes.byteLength), image.bytes);
+      const width = message.width ?? TEST_IMAGE_WIDTH;
+      const height = message.height ?? TEST_IMAGE_HEIGHT;
+      const problem = viewportError(width, height, undefined);
+      if (problem) {
+        this.send(formatError(problem));
+        return;
+      }
+      const png = await captureTestArticle(this.pool, this.origin, width, height);
+      const image = transcodePng(png, { ...this.frameOptions(), format });
+      this.outbound.pair(formatTest(format, image.width, image.height, image.bytes.byteLength), image.bytes);
       return;
     }
     if ("pageId" in message && !this.pages.has(message.pageId)) {
@@ -614,7 +622,7 @@ export class PrpSession {
       return;
     }
     if (message.kind === "refresh") {
-      await this.emitSnapshot(message.pageId);
+      await this.emitSnapshot(message.pageId, false, message.full);
       return;
     }
     if (message.kind === "scroll") {
@@ -945,7 +953,7 @@ export class PrpSession {
     if (had && !this.closed && this.pages.has(pageId)) await this.emitSnapshot(pageId);
   }
 
-  private async emitSnapshot(pageId: number, spontaneous = false): Promise<void> {
+  private async emitSnapshot(pageId: number, spontaneous = false, full = false): Promise<void> {
     const remote = this.remote;
     const page = this.pages.get(pageId);
     if (!remote || !page || this.closed || !remote.has(pageId)) return;
@@ -967,7 +975,7 @@ export class PrpSession {
         console.info(`prp changed ${pageId}`);
         this.send(formatChanged(pageId));
       }
-      frame = this.prepareFrame(pageId, snap.png, rendered);
+      frame = this.prepareFrame(pageId, snap.png, rendered, full);
     } catch {
       if (this.closed || !remote.has(pageId)) return;
       this.baselines.delete(pageId);
@@ -1055,6 +1063,7 @@ export class PrpSession {
     pageId: number,
     png: Uint8Array,
     rendered: { pixels: Uint8Array; width: number; height: number } | null,
+    full = false,
   ): { header: string; bytes: Uint8Array } | null {
     const options = this.frameOptions();
     if (!rendered) {
@@ -1062,7 +1071,8 @@ export class PrpSession {
       return { header: formatFrame(pageId, format, width, height, bytes.byteLength), bytes };
     }
     const { pixels, width, height } = rendered;
-    if (!this.partial) {
+    // `full` is REFRESH's whole-image request. It skips the dirty rectangle.
+    if (!this.partial || full) {
       this.baselines.set(pageId, { width, height, pixels });
       const bytes =
         options.format === "png" && options.colors === null ? png : encodePixels(pixels, width, height, options);

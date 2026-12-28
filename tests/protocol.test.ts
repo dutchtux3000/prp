@@ -60,7 +60,11 @@ test("parses the client offer and preserves free text", () => {
   expect(parseClientLine("NEXT 0")).toEqual({ kind: "next", pageId: 0 });
   expect(parseClientLine("PREV 0")).toEqual({ kind: "prev", pageId: 0 });
   expect(parseClientLine("CLEAR 0")).toEqual({ kind: "clear", pageId: 0 });
-  expect(parseClientLine("REFRESH 0")).toEqual({ kind: "refresh", pageId: 0 });
+  expect(parseClientLine("REFRESH 0")).toEqual({ kind: "refresh", pageId: 0, full: false });
+  expect(parseClientLine("REFRESH 0 full")).toEqual({ kind: "refresh", pageId: 0, full: true });
+  expect(parseClientLine("REFRESH 0 FULL")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("REFRESH 0 patch")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("REFRESH 0 full extra")).toMatchObject({ kind: "invalid" });
   expect(parseClientLine("SEARCH")).toMatchObject({ kind: "invalid" });
   expect(parseClientLine("NOTACOMMAND")).toEqual({ kind: "unknown", command: "NOTACOMMAND" });
   expect(parseClientLine("HELLO 1")).toMatchObject({ kind: "invalid" });
@@ -148,6 +152,11 @@ test("parses pointer gestures, click count, and modifiers", () => {
     modifiers: ["ctrl"],
   });
   expect(parseClientLine("KEY 0 shift shift")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("TEST png")).toEqual({ kind: "test", format: "png" });
+  expect(parseClientLine("TEST jpeg 640 480")).toEqual({ kind: "test", format: "jpeg", width: 640, height: 480 });
+  expect(parseClientLine("TEST png 640")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("TEST png 0 480 extra")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("TEST")).toMatchObject({ kind: "invalid" });
   expect(parseClientLine("KEY 0 enter shift")).toEqual({
     kind: "key",
     pageId: 0,

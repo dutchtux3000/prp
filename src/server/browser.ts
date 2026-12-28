@@ -243,6 +243,34 @@ export class BrowserPool {
     return RemoteSession.open(this.browser, width, height, scale, hooks, watchChanges, authenticate);
   }
 
+  /**
+   * Open a page that is not part of any session, screenshot one viewport, and close it.
+   * `deviceScaleFactor` stays 1, so the PNG is one pixel per requested pixel.
+   */
+  async captureUrl(url: string, width: number, height: number): Promise<Uint8Array> {
+    if (!this.browser) throw new Error("browser is not running");
+    const context = await this.browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: 1,
+      reducedMotion: "reduce",
+      userAgent: chromeUserAgent(this.browser.version()),
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(url, { waitUntil: "load", timeout: NAV_TIMEOUT_MS });
+      return new Uint8Array(
+        await page.screenshot({
+          type: "png",
+          animations: "disabled",
+          caret: "hide",
+          scale: "device",
+        }),
+      );
+    } finally {
+      await context.close();
+    }
+  }
+
   async stop(): Promise<void> {
     const browser = this.browser;
     this.browser = null;

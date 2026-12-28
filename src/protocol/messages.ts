@@ -59,9 +59,9 @@ export type ClientMessage =
   | { kind: "next"; pageId: number }
   | { kind: "prev"; pageId: number }
   | { kind: "clear"; pageId: number }
-  | { kind: "refresh"; pageId: number }
+  | { kind: "refresh"; pageId: number; full: boolean }
   | { kind: "auth"; pageId: number; scheme: string; value: string }
-  | { kind: "test"; format: string }
+  | { kind: "test"; format: string; width?: number; height?: number }
   | { kind: "ping" }
   | { kind: "pong" }
   | { kind: "quit" };

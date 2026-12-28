@@ -106,6 +106,20 @@ test("rejects refresh for an unknown page", async () => {
   client.close();
 }, 20_000);
 
+test("rejects a refresh mode other than full", async () => {
+  const client = await openedClient();
+  await handshake(client);
+  const before = client.events.length;
+  client.send("REFRESH 0 patch");
+  await client.waitFor(() =>
+    messages(client.events.slice(before)).some(
+      (message) => message.kind === "error" && message.text === "invalid REFRESH",
+    ),
+  );
+  expect(client.events.slice(before).some((event) => event.type === "frame")).toBe(false);
+  client.close();
+}, 20_000);
+
 test("stays quiet when updates are off and paints the new color on refresh", async () => {
   const client = await openedClient();
   await handshake(client, "scroll updates", "off");

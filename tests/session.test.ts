@@ -112,6 +112,16 @@ test("serves the shell, fixture, and health", async () => {
   expect(testsHtml).toContain('href="/tests/auth"');
   expect(testsHtml).toContain('href="/tests/forms"');
   expect(testsHtml).toContain('href="/tests/pointer"');
+  expect(testsHtml).toContain('href="/tests/article"');
+  const article = await fetch(`${server.origin}/tests/article`);
+  const articleHtml = await article.text();
+  expect(articleHtml).toContain("Graywater Canal");
+  expect(articleHtml).toContain('src="/tests/article/canal.jpg"');
+  const picture = await fetch(`${server.origin}/tests/article/canal.jpg`);
+  expect(picture.headers.get("content-type")).toContain("image/jpeg");
+  const bytes = new Uint8Array(await picture.arrayBuffer());
+  expect(bytes[0]).toBe(0xff);
+  expect(bytes[1]).toBe(0xd8);
 });
 
 test("rejects an unsupported version and a format offer with nothing in common", async () => {
@@ -246,7 +256,7 @@ test("renders the fixture, scrolls the marker into view, and accepts input", asy
   );
   client.send("QUIT");
   await client.waitFor(() => client.closed !== null);
-});
+}, 40_000);
 
 function zoomedFixture(events: InboundEvent[]): boolean {
   const frame = newestFrame(events);

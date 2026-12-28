@@ -10,6 +10,7 @@ import { Outbound } from "./outbound";
 import { DEFAULT_RESUME_TTL_MS, ResumeRegistry } from "./resume";
 import { loadDelayMsFromEnv } from "./load-delay";
 import { assertPinnedRuntime } from "./runtime";
+import { articleMedia } from "./article-media";
 import { PrpSession } from "./session";
 import clientCss from "../client/client.css" with { type: "text" };
 import clientHtml from "../client/index.html" with { type: "text" };
@@ -26,6 +27,7 @@ import searchHtml from "./pages/search.html" with { type: "text" };
 import updatesHtml from "./pages/updates.html" with { type: "text" };
 import uploadHtml from "./pages/upload.html" with { type: "text" };
 import uaHtml from "./pages/ua.html" with { type: "text" };
+import articleHtml from "./pages/article.html" with { type: "text" };
 
 export { slowDownloadState } from "./files";
 
@@ -87,12 +89,22 @@ const pages: Record<string, string> = {
   "/tests/popup": htmlText(popupHtml),
   "/tests/popup-child": htmlText(popupChildHtml),
   "/tests/ua": htmlText(uaHtml),
+  "/tests/article": htmlText(articleHtml),
 };
 
 function html(body: string, contentType: string): Response {
   return new Response(body, {
     headers: {
       "content-type": contentType,
+      "cache-control": "no-store",
+    },
+  });
+}
+
+function jpeg(body: Uint8Array): Response {
+  return new Response(body, {
+    headers: {
+      "content-type": "image/jpeg",
       "cache-control": "no-store",
     },
   });
@@ -190,6 +202,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       if (url.pathname === "/") return html(assets.html, "text/html; charset=utf-8");
       if (url.pathname === "/assets/client.css") return html(assets.css, "text/css; charset=utf-8");
       if (url.pathname === "/assets/client.js") return html(assets.js, "text/javascript; charset=utf-8");
+      const picture = articleMedia[url.pathname];
+      if (picture) return jpeg(picture);
       const page = pages[url.pathname];
       if (page) return html(page, "text/html; charset=utf-8");
       if (url.pathname === "/tests/auth") return authResponse(req);

@@ -98,7 +98,7 @@ test("uses negotiated formats and ignores features the server did not accept", a
     await page.click("#probe");
     await page.click("#refresh");
     const lines = await outbound(page);
-    expect(lines).toContain("TEST jpeg");
+    expect(lines).toContain("TEST jpeg 1024 768");
     expect(lines).toContain("REFRESH 0");
     expect(lines.some((line) => line.startsWith("SCROLL "))).toBe(false);
   } finally {

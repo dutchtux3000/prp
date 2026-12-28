@@ -388,7 +388,7 @@ Immediately followed by a binary WebSocket frame of exactly `length` bytes.
 - The server advertises `partial` only when the client offers it.
 - Without negotiated `partial`, `x y` is omitted and `width` and `height` are the full viewport image.
 - With negotiated `partial`, the first frame for a page is a full viewport image. `VIEW` starts again with a full viewport image. After that, a snapshot whose pixels changed in a smaller rectangle sends one `FRAME`. Its `width` and `height` are the rectangle, and its `x y` is the rectangle's top-left corner in the same pixel grid as the full frame. That grid is the viewport. Zoom changes how large the page is drawn inside the viewport and does not change the grid.
-- When `partial` is negotiated, a change that covers the whole viewport is a full frame, and a snapshot with no pixel change omits `FRAME` unless a full frame is required by section 6.4 or by `VIEW`.
+- When `partial` is negotiated, a change that covers the whole viewport is a full frame, and a snapshot with no pixel change omits `FRAME` unless a full frame is required by section 6.4, by `VIEW`, or by `REFRESH` with `full`.
 - The client draws a partial frame on top of the previous composite for that page and keeps the composite when it switches pages.
 
 ```
@@ -404,7 +404,7 @@ AREA page_id id x y w h type [href]
 **Format test (client → server):**
 
 ```
-TEST format
+TEST format [width height]
 ```
 
 Server replies with:
@@ -413,7 +413,7 @@ Server replies with:
 TEST format width height length
 ```
 
-followed by a binary test image. Used by the client to measure decode speed.
+followed by a binary test image. Used by the client to measure decode speed. `width` and `height` on the request are optional and are sent together. They are the rendered size in pixels. When they are omitted, the server uses 640×480.
 
 The reference server implements `png`, `jpeg` and `gif`. The tokens `gip`, `abm`, `abm3` and `ab8` are examples of possible extensions. Only use formats returned in the server's `FORMATS` answer.
 
@@ -424,7 +424,7 @@ The reference server implements `png`, `jpeg` and `gif`. The tokens `gip`, `abm`
 - A numeric `PREFER colors` value (`2`, `16`, `216`, or `256`) limits the palette before encoding. `PREFER colors full` removes the limit and is the default when omitted during the handshake. PNG preserves the original colors, JPEG still uses lossy compression, and GIF still supports at most 256 colors. Other values are ignored.
 - `PREFER dither` is `n` (nearest, the default), `d` (Floyd–Steinberg, left to right), or `p` (4×4 ordered). The server retains the selected mode while `colors` is `full` and applies it only with a numeric palette size. Any other value is ignored.
 - Palettes are fixed. `2` is black or white by rounded luminance `0.299 R + 0.587 G + 0.114 B`, with values below 128 mapping to black. `16` is red `{0, 85, 170, 255}` and green and blue `{0, 255}`. `216` is the web-safe cube `{0, 51, 102, 153, 204, 255}` on each channel. `256` is red and green `{0, 36, 73, 109, 146, 182, 219, 255}` and blue `{0, 85, 170, 255}`. Nearest color is per channel, except `2`, which uses luminance.
-- `TEST` returns a 1×1 image of a negotiated format. A format outside the negotiated set sends `ERROR unsupported format`.
+- `TEST` renders `/tests/article` in a browser page that is not part of the session, then encodes that viewport with the requested format and the session's quality, colors, and dither preferences. The picture does not replace a page or change its URL. A format outside the negotiated set sends `ERROR unsupported format`. A width outside 1 through 1920, or a height outside 1 through 1080, sends `ERROR viewport is out of range`.
 
 ### 12. Search
 
@@ -463,11 +463,13 @@ NOMATCH page_id
 **Client → Server**
 
 ```
-REFRESH page_id
+REFRESH page_id [full]
 ```
 
 - `REFRESH` sends a snapshot of the page that is already loaded. It does not send `CHANGED`. It needs no feature flag.
 - The frame in that snapshot follows section 11.
+- Optional `full` asks for the whole image instead of the changed rectangle. The snapshot then includes one full viewport `FRAME` and omits `x y`. That frame is sent even when `partial` is negotiated and even when no pixel changed. The server keeps that image as the baseline for a later partial snapshot.
+- Any other extra field is `ERROR invalid REFRESH`.
 - An unknown page id sends `ERROR unknown page`.
 
 **Change notices**
@@ -693,7 +695,7 @@ Use complete WebSocket messages, reassembling transport fragments if the library
 3. On `MAP`, collect exactly the indicated number of `AREA` lines for that page, then replace its previous map. Zero clears it immediately. Level 1 can discard those lines. Apply the same counting rule to `PAGES` and `PAGE`. A standalone `PAGE` adds a page.
 4. Keep processing incoming messages while a command is pending. In particular, answer `AUTHREQ` before waiting for navigation to finish. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
 
-If a binary payload is missing, unexpected or the wrong length, discard the pending data. For an invalid image, out-of-bounds patch or interrupted batch, a safe recovery is to close and reconnect, using resume if available. Discard stale asynchronous decode results from the old connection. A `REFRESH` with `partial` can omit the image and cannot guarantee recovery of a lost baseline.
+If a binary payload is missing, unexpected or the wrong length, discard the pending data. For an invalid image, out-of-bounds patch or interrupted batch, a safe recovery is to close and reconnect, using resume if available. Discard stale asynchronous decode results from the old connection. A `REFRESH` without `full`, when `partial` is negotiated, can omit the image. `REFRESH page_id full` replaces the page picture with a full viewport frame.
 
 #### 25.2. Rendering and input
 
@@ -939,14 +941,14 @@ Use this checklist for interoperability testing. Record the server version, offe
 - [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta and that the following `SIZE` reports `scroll_y` 160. Return to the top with `SCROLL 0 0 0`.
 - [ ] Open a document that scrolls itself, such as a fragment link. Show the position from `SIZE`. Do not send `SCROLL` until the user moves.
 - [ ] Send `VIEW 0 640 480 1` and verify the full frame dimensions. Navigate to `/tests`, then exercise `BACK 0`, `FORWARD 0`, `RELOAD 0` and `REFRESH 0`. Check the URL and history flags.
-- [ ] For each negotiated format, decode its 1 × 1 `TEST` response without changing the displayed page. Check download handling with the first transfer in section 26.4.
+- [ ] For each negotiated format, decode its `TEST` response without changing the displayed page. An omitted size is 640×480. Check download handling with the first transfer in section 26.4.
 - [ ] Simulate a truncated image and an unexpected binary message. Verify safe recovery. Exercise section 26.5, answer an incoming `PING` and end a live session with `QUIT`.
 
 #### 27.2. Level 2 additions
 
 - [ ] **Pointer and map** — Replace maps on receipt, clear them on `MAP 0 0` and verify a drag sends `DOWN`, `MOUSE`, `UP` without an extra `CLICK`.
 - [ ] **Multipage and popups** — With `multipage` and no `newpage`, open a page, list both ids, close one and verify the replacement list. Check the applicable popup rows in section 7 using `/tests/popup`.
-- [ ] **Partial images** — Run section 26.2. Verify unchanged pixels survive the patch. On an unchanged `REFRESH`, preserve the picture even without a frame.
+- [ ] **Partial images** — Run section 26.2. Verify unchanged pixels survive the patch. On an unchanged `REFRESH`, preserve the picture even without a frame. `REFRESH page_id full` replaces that picture with one full viewport frame and does not send `CHANGED`.
 - [ ] **Search** — On `/tests/search`, send `SEARCH 0 alpha` and expect `MATCH 0 1 3`. Verify wraparound with `PREV 0`, then clear with `CLEAR 0`.
 - [ ] **Updates** — With `PREFER updates on`, activate the button on `/tests/updates`. Verify `CHANGED 0` precedes the spontaneous snapshot.
 - [ ] **Authentication** — Test success, wrong password and cancellation on `/tests/auth`. Check that the resulting page appears even with updates off.

@@ -82,7 +82,7 @@ export function parseClientLine(line: string): ClientMessage {
     case "CLEAR":
       return parsePageOnly("clear", rest);
     case "REFRESH":
-      return parsePageOnly("refresh", rest);
+      return parseRefresh(rest);
     case "AUTH":
       return parseAuth(rest);
     case "TEST":
@@ -135,6 +135,15 @@ function parsePrefer(rest: string): ClientMessage {
     return invalid("PREFER", "invalid PREFER");
   }
   return { kind: "prefer", key: tokens[0] ?? "", value: tokens[1] ?? "" };
+}
+
+function parseRefresh(rest: string): ClientMessage {
+  const tokens = splitTokens(rest);
+  const pageId = pageIdOf(tokens?.[0] ?? "");
+  if (tokens === null || pageId === null || tokens.length > 2) return invalid("REFRESH", "invalid REFRESH");
+  const mode = tokens[1];
+  if (mode !== undefined && mode !== "full") return invalid("REFRESH", "invalid REFRESH");
+  return { kind: "refresh", pageId, full: mode === "full" };
 }
 
 function parsePageOnly(
@@ -324,8 +333,12 @@ function parseKey(rest: string): ClientMessage {
 function parseClientTest(rest: string): ClientMessage {
   const tokens = splitTokens(rest);
   const format = tokens?.[0] ?? "";
-  if (tokens === null || !isToken(format)) return invalid("TEST", "invalid TEST");
-  return { kind: "test", format };
+  if (tokens === null || tokens.length === 0 || !isToken(format)) return invalid("TEST", "invalid TEST");
+  if (tokens.length === 1) return { kind: "test", format };
+  const width = parseUint(tokens[1] ?? "");
+  const height = parseUint(tokens[2] ?? "");
+  if (tokens.length !== 3 || width === null || height === null) return invalid("TEST", "invalid TEST");
+  return { kind: "test", format, width, height };
 }
 
 /**

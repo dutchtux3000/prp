@@ -70,6 +70,16 @@ function decodeJpeg(bytes: Uint8Array) {
   return { width: image.width, height: image.height, data: image.data };
 }
 
+function varied(image: { width: number; height: number; data: Uint8Array }): boolean {
+  const first = rgba(image, 0, 0).slice(0, 3).join(",");
+  for (let y = 0; y < image.height; y += 24) {
+    for (let x = 0; x < image.width; x += 24) {
+      if (rgba(image, x, y).slice(0, 3).join(",") !== first) return true;
+    }
+  }
+  return false;
+}
+
 function expectRed(pixel: [number, number, number, number]): void {
   expect(pixel[0]).toBeGreaterThan(220);
   expect(pixel[1]).toBeLessThan(40);
@@ -108,8 +118,8 @@ test("negotiates jpeg and keeps the fixture red", async () => {
   const probe = [...client.events].reverse().find((event) => event.type === "test");
   if (probe?.type !== "test") throw new Error("missing jpeg probe");
   expect(probe.format).toBe("jpeg");
-  expect(probe.width).toBe(1);
-  expect(probe.height).toBe(1);
+  expect(probe.width).toBe(640);
+  expect(probe.height).toBe(480);
   expect(probe.bytes[0]).toBe(0xff);
 
   const before = client.events.length;
@@ -144,9 +154,10 @@ test("negotiates gif and keeps the fixture colors", async () => {
   await client.waitFor(() => client.events.some((event) => event.type === "test" && event.format === "gif"));
   const probe = [...client.events].reverse().find((event) => event.type === "test");
   if (probe?.type !== "test") throw new Error("missing gif probe");
-  expect(probe.width).toBe(1);
-  expect(probe.height).toBe(1);
-  expect(rgba(decodeGif(probe.bytes), 0, 0)).toEqual([255, 0, 0, 255]);
+  expect(probe.width).toBe(640);
+  expect(probe.height).toBe(480);
+  expect(String.fromCharCode(...probe.bytes.subarray(0, 6))).toBe("GIF89a");
+  expect(varied(decodeGif(probe.bytes))).toBe(true);
 
   const before = client.events.length;
   client.send("TEST png");
@@ -157,6 +168,42 @@ test("negotiates gif and keeps the fixture colors", async () => {
   );
   client.close();
 }, 20_000);
+
+test("renders the article at the asked size and leaves the open page alone", async () => {
+  const client = await openedClient();
+  await handshake(client, ["FORMATS png"]);
+  client.send(`NAV 0 ${server.origin}/tests/fixture`);
+  await client.waitFor(() => fixtureFrame(client.events) !== undefined);
+  const frames = client.events.filter((event) => event.type === "frame").length;
+
+  client.send("TEST png 200 120");
+  await client.waitFor(() => client.events.some((event) => event.type === "test"));
+  const sized = [...client.events].reverse().find((event) => event.type === "test");
+  if (sized?.type !== "test") throw new Error("missing sized probe");
+  expect(sized.format).toBe("png");
+  expect(sized.width).toBe(200);
+  expect(sized.height).toBe(120);
+  expect(varied(decodePng(sized.bytes))).toBe(true);
+  expect(client.events.filter((event) => event.type === "frame").length).toBe(frames);
+  expect(
+    messages(client.events).some(
+      (message) => message.kind === "status" && message.loading === 0 && message.url.includes("/tests/fixture"),
+    ),
+  ).toBe(true);
+
+  const before = client.events.length;
+  client.send("TEST png 0 120");
+  await client.waitFor(() =>
+    messages(client.events.slice(before)).some(
+      (message) => message.kind === "error" && message.text === "viewport is out of range",
+    ),
+  );
+  client.send("TEST png 200");
+  await client.waitFor(() =>
+    messages(client.events).some((message) => message.kind === "error" && message.text === "invalid TEST"),
+  );
+  client.close();
+}, 40_000);
 
 test("uses jpeg alone when png is not offered", async () => {
   const client = await openedClient();
