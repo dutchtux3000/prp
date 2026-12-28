@@ -247,6 +247,66 @@ test("keeps a delayed edit on page 0 while page 1 waits for authentication", asy
   }
 }, 20_000);
 
+test("stays quiet on an idle page that contains an input", async () => {
+  const client = await openedClient();
+  await handshake(client, "scroll updates partial", "on");
+  await openUpdates(client, "/tests/fixture");
+  const mark = client.events.length;
+  await Bun.sleep(1500);
+  const later = client.events.slice(mark);
+  expect(messages(later).some((message) => message.kind === "changed")).toBe(false);
+  expect(later.some((event) => event.type === "frame")).toBe(false);
+  client.close();
+}, 20_000);
+
+test("drops a spontaneous update when the picture and map are unchanged", async () => {
+  const client = await openedClient();
+  await handshake(client, "scroll updates", "on");
+  await openUpdates(client, "/tests/updates?attr=1");
+  const mark = client.events.length;
+  await Bun.sleep(1500);
+  const later = messages(client.events.slice(mark));
+  expect(later.some((message) => message.kind === "changed")).toBe(false);
+  expect(later.some((message) => message.kind === "focus")).toBe(false);
+  expect(later.some((message) => message.kind === "status")).toBe(false);
+  client.close();
+}, 20_000);
+
+test("sends a spontaneous update when only the map changes", async () => {
+  const client = await openedClient();
+  await handshake(client, "scroll updates partial", "on");
+  await openUpdates(client, "/tests/updates?href=1");
+  const mark = client.events.length;
+  await Bun.sleep(1500);
+  const later = client.events.slice(mark);
+  expect(messages(later).some((message) => message.kind === "changed")).toBe(true);
+  expect(later.some((event) => event.type === "map")).toBe(true);
+  client.close();
+}, 20_000);
+
+test("refresh resends the snapshot when the page is unchanged", async () => {
+  const client = await openedClient();
+  await handshake(client, "scroll updates", "on");
+  await openUpdates(client, "/tests/fixture");
+  await Bun.sleep(400);
+  const mark = client.events.length;
+  client.send("REFRESH 0");
+  await client.waitFor(() =>
+    messages(client.events.slice(mark)).some((message) => message.kind === "status" && message.loading === 0),
+  );
+  const later = client.events.slice(mark);
+  const lines = messages(later);
+  expect(lines.some((message) => message.kind === "changed")).toBe(false);
+  expect(lines.some((message) => message.kind === "title")).toBe(true);
+  expect(lines.some((message) => message.kind === "history")).toBe(true);
+  expect(lines.some((message) => message.kind === "size")).toBe(true);
+  expect(lines.some((message) => message.kind === "focus")).toBe(true);
+  expect(lines.some((message) => message.kind === "status" && message.loading === 0)).toBe(true);
+  expect(later.some((event) => event.type === "map")).toBe(true);
+  expect(later.some((event) => event.type === "frame")).toBe(true);
+  client.close();
+}, 20_000);
+
 test("enables and disables updates on an already loaded document", async () => {
   const client = await openedClient();
   await handshake(client);

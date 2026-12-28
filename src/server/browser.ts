@@ -103,11 +103,17 @@ async function watchPageChanges(context: BrowserContext, report: (page: Page) =>
     report(source.page);
   });
   const install = () => {
-    const host = window as Window & { prpReportChange?: () => void; prpWatching?: boolean };
+    const host = window as Window & {
+      prpReportChange?: () => void;
+      prpWatching?: boolean;
+      prpSuppressChanges?: boolean;
+    };
     if (host.prpWatching) return;
     host.prpWatching = true;
     let scheduled = false;
     const reportChange = () => {
+      // Screenshots set this while they write caret-color. That write is not a page change.
+      if (host.prpSuppressChanges) return;
       if (scheduled) return;
       scheduled = true;
       requestAnimationFrame(() => {
@@ -611,14 +617,21 @@ export class RemoteSession {
     const page = this.page(id);
     const model = await this.readModel(page);
     const history = await this.historyFlags(page);
-    const png = new Uint8Array(
-      await page.screenshot({
-        type: "png",
-        animations: "disabled",
-        caret: "hide",
-        scale: "device",
-      }),
-    );
+    const suppress = this.watchChanges;
+    if (suppress) await this.setChangeSuppress(page, true);
+    let png: Uint8Array;
+    try {
+      png = new Uint8Array(
+        await page.screenshot({
+          type: "png",
+          animations: "disabled",
+          caret: "hide",
+          scale: "device",
+        }),
+      );
+    } finally {
+      if (suppress) await this.setChangeSuppress(page, false);
+    }
     const size = pngSize(png);
     const title = await page.title();
     return {
@@ -933,6 +946,18 @@ export class RemoteSession {
       if (slot.page === page) return slot.id;
     }
     return null;
+  }
+
+  private async setChangeSuppress(page: Page, suppressed: boolean): Promise<void> {
+    await Promise.all(
+      page.frames().map((frame) =>
+        frame
+          .evaluate((value) => {
+            (window as Window & { prpSuppressChanges?: boolean }).prpSuppressChanges = value;
+          }, suppressed)
+          .catch(() => {}),
+      ),
+    );
   }
 
   private async historyFlags(page: Page): Promise<{ canBack: number; canForward: number }> {

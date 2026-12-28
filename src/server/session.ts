@@ -27,7 +27,7 @@ import {
 } from "../protocol/format";
 import type { ClientMessage } from "../protocol/messages";
 import type { Download, FileChooser, Page } from "playwright";
-import { BrowserPool, isKnownKey, type RemoteSession, type SessionHooks } from "./browser";
+import { BrowserPool, isKnownKey, type Capture, type RemoteSession, type SessionHooks } from "./browser";
 import { basicHeader } from "./auth";
 import { DownloadRegistry } from "./downloads";
 import { ResumeRegistry, type ResumedPage } from "./resume";
@@ -123,6 +123,8 @@ export class PrpSession {
   >();
   private updateInterval: number | null = null;
   private readonly baselines = new Map<number, { width: number; height: number; pixels: Uint8Array }>();
+  // Last snapshot actually written to this connection. Spontaneous updates that match it are dropped.
+  private readonly sentViews = new Map<number, string>();
   // Only pages covered by the current queued operation should suppress CHANGED.
   private readonly busyPages = new Set<number>();
   private readonly updateTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -731,6 +733,7 @@ export class PrpSession {
     this.pages.delete(pageId);
     this.finds.delete(pageId);
     this.baselines.delete(pageId);
+    this.sentViews.delete(pageId);
     this.uploads.revokePage(this, pageId);
     this.cancelAuth(pageId);
     await this.remote.closePage(pageId);
@@ -743,6 +746,7 @@ export class PrpSession {
     this.pages.delete(pageId);
     this.finds.delete(pageId);
     this.baselines.delete(pageId);
+    this.sentViews.delete(pageId);
     this.uploads.revokePage(this, pageId);
     this.cancelAuth(pageId);
     console.info(`prp page close ${pageId}`);
@@ -941,20 +945,33 @@ export class PrpSession {
     if (had && !this.closed && this.pages.has(pageId)) await this.emitSnapshot(pageId);
   }
 
-  private async emitSnapshot(pageId: number): Promise<void> {
+  private async emitSnapshot(pageId: number, spontaneous = false): Promise<void> {
     const remote = this.remote;
     const page = this.pages.get(pageId);
     if (!remote || !page || this.closed || !remote.has(pageId)) return;
     this.busyPages.add(pageId);
-    let snap;
-    let frame;
+    let snap: Capture;
+    let frame: { header: string; bytes: Uint8Array } | null;
     try {
       snap = await remote.capture(pageId);
       if (this.closed || !this.pages.has(pageId)) return;
-      frame = this.prepareFrame(pageId, snap.png);
+      const rendered = this.partial || this.updates ? this.renderPicture(snap.png) : null;
+      if (
+        spontaneous &&
+        this.sentViews.get(pageId) === this.viewKey(snap) &&
+        this.pictureUnchanged(pageId, rendered)
+      ) {
+        return;
+      }
+      if (spontaneous) {
+        console.info(`prp changed ${pageId}`);
+        this.send(formatChanged(pageId));
+      }
+      frame = this.prepareFrame(pageId, snap.png, rendered);
     } catch {
       if (this.closed || !remote.has(pageId)) return;
       this.baselines.delete(pageId);
+      this.sentViews.delete(pageId);
       this.send(formatError("snapshot failed", pageId));
       this.send(formatStatus(pageId, 0, remote.url(pageId)));
       return;
@@ -979,6 +996,7 @@ export class PrpSession {
     for (const area of snap.areas) this.send(formatArea(pageId, area));
     this.send(formatFocus(pageId, snap.focus));
     this.send(formatStatus(pageId, 0, snap.url));
+    this.sentViews.set(pageId, this.viewKey(snap));
   }
 
   // Spontaneous updates already follow a slow paint. With those off, hold the
@@ -988,19 +1006,68 @@ export class PrpSession {
     await new Promise((resolve) => setTimeout(resolve, this.loadDelayMs));
   }
 
-  private prepareFrame(pageId: number, png: Uint8Array): { header: string; bytes: Uint8Array } | null {
-    const options = {
+  private frameOptions(): {
+    format: FrameFormat;
+    quality: number;
+    colors: 2 | 16 | 216 | 256 | null;
+    dither: "n" | "d" | "p";
+  } {
+    return {
       format: this.frameFormat,
       quality: this.jpegQuality,
       colors: this.colorCount,
       dither: this.dither,
     };
-    if (!this.partial) {
+  }
+
+  private renderPicture(png: Uint8Array): { pixels: Uint8Array; width: number; height: number } {
+    const { data, width, height } = decodePng(png);
+    return { pixels: framePixels(data, width, height, this.frameOptions()), width, height };
+  }
+
+  // Title, history, scroll, focus, url, and every area. The picture is compared separately.
+  private viewKey(snap: Capture): string {
+    const size = this.scroll
+      ? [snap.contentWidth, snap.contentHeight, snap.scrollable ? 1 : 0, snap.scrollX, snap.scrollY]
+      : null;
+    return JSON.stringify([
+      snap.title,
+      snap.canBack,
+      snap.canForward,
+      size,
+      snap.focus,
+      snap.url,
+      snap.areas.map((area) => [area.id, area.x, area.y, area.w, area.h, area.type, area.href ?? null]),
+    ]);
+  }
+
+  private pictureUnchanged(
+    pageId: number,
+    rendered: { pixels: Uint8Array; width: number; height: number } | null,
+  ): boolean {
+    if (!rendered) return false;
+    const previous = this.baselines.get(pageId);
+    if (!previous || previous.width !== rendered.width || previous.height !== rendered.height) return false;
+    return dirtyRect(previous.pixels, rendered.pixels, rendered.width, rendered.height) === null;
+  }
+
+  private prepareFrame(
+    pageId: number,
+    png: Uint8Array,
+    rendered: { pixels: Uint8Array; width: number; height: number } | null,
+  ): { header: string; bytes: Uint8Array } | null {
+    const options = this.frameOptions();
+    if (!rendered) {
       const { format, width, height, bytes } = transcodePng(png, options);
       return { header: formatFrame(pageId, format, width, height, bytes.byteLength), bytes };
     }
-    const { data, width, height } = decodePng(png);
-    const pixels = framePixels(data, width, height, options);
+    const { pixels, width, height } = rendered;
+    if (!this.partial) {
+      this.baselines.set(pageId, { width, height, pixels });
+      const bytes =
+        options.format === "png" && options.colors === null ? png : encodePixels(pixels, width, height, options);
+      return { header: formatFrame(pageId, options.format, width, height, bytes.byteLength), bytes };
+    }
     const previous = this.baselines.get(pageId);
     if (previous && previous.width === width && previous.height === height) {
       const rect = dirtyRect(previous.pixels, pixels, width, height);
@@ -1012,7 +1079,8 @@ export class PrpSession {
         return { header: formatFrame(pageId, options.format, w, h, bytes.byteLength, x, y), bytes };
       }
     }
-    const bytes = options.format === "png" && pixels === data ? png : encodePixels(pixels, width, height, options);
+    const bytes =
+      options.format === "png" && options.colors === null ? png : encodePixels(pixels, width, height, options);
     this.baselines.set(pageId, { width, height, pixels });
     return { header: formatFrame(pageId, options.format, width, height, bytes.byteLength), bytes };
   }
@@ -1072,9 +1140,7 @@ export class PrpSession {
         if (this.updateTimers.get(pageId) !== timer) return;
         this.updateTimers.delete(pageId);
         if (this.closed || this.updateInterval === null || !this.remote || !this.pages.has(pageId)) return;
-        console.info(`prp changed ${pageId}`);
-        this.send(formatChanged(pageId));
-        await this.emitSnapshot(pageId);
+        await this.emitSnapshot(pageId, true);
         this.lastUpdateAt.set(pageId, Date.now());
       });
     }, wait);
@@ -1140,7 +1206,6 @@ export class PrpSession {
     this.onClosed();
     this.downloads.revokeOwner(this);
     const uploadsClosed = this.uploads.revokeOwner(this);
-    console.info("prp connection close");
     console.info(`prp session ${id.slice(0, 8)} park`);
     const drain = uploadsClosed
       .then(() => this.drainChain())
@@ -1204,7 +1269,6 @@ export class PrpSession {
       this.registry.discard(this.sessionId);
       this.registered = false;
     }
-    console.info("prp connection close");
     if (code !== undefined) {
       try {
         this.socket.close(code, reason ?? "");

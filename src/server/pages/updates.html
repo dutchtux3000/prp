@@ -20,7 +20,8 @@
           document.getElementById("swatch").style.background = "#0000ff";
         }, 400);
       });
-      if (new URLSearchParams(location.search).get("tick") === "1") {
+      const params = new URLSearchParams(location.search);
+      if (params.get("tick") === "1") {
         const colors = ["#0000ff", "#00ff00", "#ffff00"];
         let step = 0;
         setInterval(() => {
@@ -28,6 +29,25 @@
           const swatch = document.getElementById("swatch");
           if (swatch) swatch.style.background = colors[step % colors.length];
         }, 40);
+      }
+      if (params.get("attr") === "1") {
+        let step = 0;
+        setInterval(() => {
+          step += 1;
+          document.documentElement.dataset.noise = String(step);
+        }, 40);
+      }
+      if (params.get("href") === "1") {
+        const link = document.createElement("a");
+        link.textContent = "go";
+        link.href = "/tests/updates";
+        link.style.cssText = "position:absolute;left:100px;top:60px;width:40px;height:20px;display:block";
+        document.body.appendChild(link);
+        let step = 0;
+        setInterval(() => {
+          step += 1;
+          link.href = step % 2 === 0 ? "/tests/updates" : "/tests/fixture";
+        }, 80);
       }
     </script>
   </body>

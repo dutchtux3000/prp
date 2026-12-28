@@ -229,7 +229,9 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       drain(ws) {
         ws.data.outbound?.onDrain();
       },
-      close(ws) {
+      close(ws, code, reason) {
+        const text = typeof reason === "string" ? reason.replace(/[\r\n]+/g, " ").trim() : "";
+        console.info(text ? `prp connection close ${code} ${text}` : `prp connection close ${code}`);
         const session = ws.data.session;
         ws.data.session = undefined;
         session?.dispose();
