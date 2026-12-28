@@ -41,6 +41,8 @@ export type ServerOptions = {
   trustedProxy?: string;
   publicOrigin?: string;
   pool?: BrowserPool;
+  /** Lay the page out at viewport/scale and scale the picture back. Default is CSS zoom. */
+  renderZoom?: boolean;
 };
 
 export type RunningServer = {
@@ -125,7 +127,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     }
   }
   const search = searchPrefix(options.searchEngine);
-  const pool = options.pool ?? new BrowserPool();
+  const pool = options.pool ?? new BrowserPool(options.renderZoom === true);
   const ownsPool = options.pool === undefined;
   if (ownsPool) await pool.start();
   const hostname = options.hostname ?? "127.0.0.1";

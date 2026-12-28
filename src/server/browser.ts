@@ -4,6 +4,7 @@ import { basicRealm } from "./auth";
 import { findRendered } from "./search";
 import { pngSize } from "./png";
 import { PINNED_CHROMIUM } from "./runtime";
+import { mapLength, mapSpan, mapToRender, renderViewport, scalePng } from "./zoom-render";
 
 let chromiumType: BrowserType | undefined;
 
@@ -199,6 +200,8 @@ function allowedTarget(target: string): boolean {
 export class BrowserPool {
   private browser: Browser | null = null;
 
+  constructor(private readonly renderZoom = false) {}
+
   async start(): Promise<void> {
     let browser: Browser;
     try {
@@ -240,7 +243,7 @@ export class BrowserPool {
     authenticate: boolean,
   ): Promise<RemoteSession> {
     if (!this.browser) throw new Error("browser is not running");
-    return RemoteSession.open(this.browser, width, height, scale, hooks, watchChanges, authenticate);
+    return RemoteSession.open(this.browser, width, height, scale, hooks, watchChanges, authenticate, this.renderZoom);
   }
 
   /**
@@ -291,6 +294,12 @@ type PageSlot = {
   id: number;
   page: Page;
   closing: boolean;
+  /** Viewport the client asked for. Frames and input use this grid. */
+  viewWidth: number;
+  viewHeight: number;
+  /** Browser viewport. Differs from the frame while render zoom is on. */
+  renderWidth: number;
+  renderHeight: number;
 };
 
 export class RemoteSession {
@@ -319,6 +328,7 @@ export class RemoteSession {
     private hooks: SessionHooks,
     private watchChanges: boolean,
     private authenticate: boolean,
+    private readonly renderZoom: boolean,
   ) {}
 
   static async open(
@@ -329,8 +339,9 @@ export class RemoteSession {
     hooks: SessionHooks,
     watchChanges: boolean,
     authenticate: boolean,
+    renderZoom = false,
   ): Promise<RemoteSession> {
-    const session = new RemoteSession(browser, hooks, watchChanges, authenticate);
+    const session = new RemoteSession(browser, hooks, watchChanges, authenticate, renderZoom);
     try {
       await session.attach(width, height, scale);
       await session.createPage(width, height);
@@ -379,17 +390,15 @@ export class RemoteSession {
 
   async createPage(width: number, height: number): Promise<number> {
     const page = await this.spawn();
-    await page.setViewportSize({ width, height });
     const slot = this.bind(page, this.nextId++);
-    await this.applyZoom(page, this.scale);
+    await this.place(slot, width, height);
     return slot.id;
   }
 
   async adopt(page: Page, width: number, height: number): Promise<number> {
     this.owned.add(page);
-    await page.setViewportSize({ width, height });
     const slot = this.bind(page, this.nextId++);
-    await this.applyZoom(page, this.scale);
+    await this.place(slot, width, height);
     return slot.id;
   }
 
@@ -397,7 +406,8 @@ export class RemoteSession {
     this.scale = scale;
     for (const slot of this.slots.values()) {
       if (slot.closing || slot.page.isClosed()) continue;
-      await this.applyZoom(slot.page, scale);
+      if (this.renderZoom) await this.applyRenderViewport(slot);
+      else await this.applyZoom(slot.page, scale);
     }
   }
 
@@ -458,21 +468,29 @@ export class RemoteSession {
   }
 
   async resize(id: number, width: number, height: number): Promise<void> {
-    await this.page(id).setViewportSize({ width, height });
+    const slot = this.slots.get(id);
+    if (!slot || slot.page.isClosed()) throw new Error("unknown page");
+    if (this.renderZoom) {
+      await this.place(slot, width, height);
+      return;
+    }
+    slot.viewWidth = width;
+    slot.viewHeight = height;
+    slot.renderWidth = width;
+    slot.renderHeight = height;
+    await slot.page.setViewportSize({ width, height });
   }
 
   async scrollTo(id: number, x: number, y: number): Promise<void> {
-    await this.page(id).evaluate(
-      ({ x, y }) => {
-        const root = document.documentElement;
-        const maxX = Math.max(0, root.scrollWidth - window.innerWidth);
-        const maxY = Math.max(0, root.scrollHeight - window.innerHeight);
-        const nextX = Math.min(Math.max(0, x), maxX);
-        const nextY = Math.min(Math.max(0, y), maxY);
-        window.scrollTo(nextX, nextY);
-      },
-      { x, y },
-    );
+    const point = this.renderScroll(id, x, y);
+    await this.page(id).evaluate(({ x, y }) => {
+      const root = document.documentElement;
+      const maxX = Math.max(0, root.scrollWidth - window.innerWidth);
+      const maxY = Math.max(0, root.scrollHeight - window.innerHeight);
+      const nextX = Math.min(Math.max(0, x), maxX);
+      const nextY = Math.min(Math.max(0, y), maxY);
+      window.scrollTo(nextX, nextY);
+    }, point);
   }
 
   async find(id: number, query: string, index: number): Promise<{ total: number; index: number }> {
@@ -487,8 +505,9 @@ export class RemoteSession {
 
   async move(id: number, x: number, y: number, modifiers: readonly string[]): Promise<void> {
     const page = this.page(id);
+    const point = this.renderPoint(id, x, y);
     await this.withModifiers(page, modifiers, async () => {
-      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.move(point.x, point.y, { steps: 1 });
     });
   }
 
@@ -501,8 +520,9 @@ export class RemoteSession {
     modifiers: readonly string[],
   ): Promise<void> {
     const page = this.page(id);
+    const point = this.renderPoint(id, x, y);
     await this.withModifiers(page, modifiers, async () => {
-      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.move(point.x, point.y, { steps: 1 });
       await page.mouse.down({ button: buttonName(button), clickCount: count });
     });
   }
@@ -516,8 +536,9 @@ export class RemoteSession {
     modifiers: readonly string[],
   ): Promise<void> {
     const page = this.page(id);
+    const point = this.renderPoint(id, x, y);
     await this.pointerAction(page, modifiers, async () => {
-      await page.mouse.move(x, y, { steps: 1 });
+      await page.mouse.move(point.x, point.y, { steps: 1 });
       await page.mouse.up({ button: buttonName(button), clickCount: count });
     });
   }
@@ -531,8 +552,9 @@ export class RemoteSession {
     modifiers: readonly string[],
   ): Promise<void> {
     const page = this.page(id);
+    const point = this.renderPoint(id, x, y);
     await this.pointerAction(page, modifiers, async () => {
-      await page.mouse.click(x, y, { button: buttonName(button), clickCount: count });
+      await page.mouse.click(point.x, point.y, { button: buttonName(button), clickCount: count });
     });
   }
 
@@ -660,23 +682,23 @@ export class RemoteSession {
     } finally {
       if (suppress) await this.setChangeSuppress(page, false);
     }
-    const size = pngSize(png);
+    const presented = this.presentCapture(id, png, model);
     const title = await page.title();
     return {
       url: page.url(),
       title,
       canBack: history.canBack,
       canForward: history.canForward,
-      contentWidth: model.contentWidth,
-      contentHeight: model.contentHeight,
-      scrollable: model.scrollable,
-      scrollX: model.scrollX,
-      scrollY: model.scrollY,
-      png,
-      width: size.width,
-      height: size.height,
-      areas: model.areas,
-      focus: model.focus,
+      contentWidth: presented.model.contentWidth,
+      contentHeight: presented.model.contentHeight,
+      scrollable: presented.model.scrollable,
+      scrollX: presented.model.scrollX,
+      scrollY: presented.model.scrollY,
+      png: presented.png,
+      width: presented.width,
+      height: presented.height,
+      areas: presented.model.areas,
+      focus: presented.model.focus,
     };
   }
 
@@ -888,8 +910,117 @@ export class RemoteSession {
     this.hooks.onForeignPage(page, opener ? this.idOf(opener) : null);
   }
 
+  private async place(slot: PageSlot, width: number, height: number): Promise<void> {
+    slot.viewWidth = width;
+    slot.viewHeight = height;
+    if (this.renderZoom) {
+      await this.applyRenderViewport(slot);
+      return;
+    }
+    slot.renderWidth = width;
+    slot.renderHeight = height;
+    if (slot.page.isClosed()) return;
+    await slot.page.setViewportSize({ width, height });
+    await this.applyZoom(slot.page, this.scale);
+  }
+
+  private async applyRenderViewport(slot: PageSlot): Promise<void> {
+    const next = renderViewport(slot.viewWidth, slot.viewHeight, this.scale);
+    const changed = next.width !== slot.renderWidth || next.height !== slot.renderHeight;
+    slot.renderWidth = next.width;
+    slot.renderHeight = next.height;
+    if (slot.page.isClosed()) return;
+    await slot.page.setViewportSize({ width: next.width, height: next.height });
+    if (changed && (next.width !== slot.viewWidth || next.height !== slot.viewHeight)) {
+      console.info(
+        `prp render zoom ${this.scale} page ${slot.id} ${next.width}x${next.height} frame ${slot.viewWidth}x${slot.viewHeight}`,
+      );
+    }
+  }
+
+  private renderPoint(id: number, x: number, y: number): { x: number; y: number } {
+    if (!this.renderZoom) return { x, y };
+    const slot = this.slots.get(id);
+    if (!slot || slot.viewWidth < 1 || slot.viewHeight < 1 || slot.renderWidth < 1 || slot.renderHeight < 1) {
+      return { x, y };
+    }
+    return {
+      x: mapToRender(x, slot.viewWidth, slot.renderWidth),
+      y: mapToRender(y, slot.viewHeight, slot.renderHeight),
+    };
+  }
+
+  private renderScroll(id: number, x: number, y: number): { x: number; y: number } {
+    if (!this.renderZoom) return { x, y };
+    const slot = this.slots.get(id);
+    if (!slot || slot.viewWidth < 1 || slot.viewHeight < 1) return { x, y };
+    return {
+      x: mapLength(x, slot.viewWidth, slot.renderWidth),
+      y: mapLength(y, slot.viewHeight, slot.renderHeight),
+    };
+  }
+
+  private presentCapture(
+    id: number,
+    png: Uint8Array,
+    model: PageModel,
+  ): { png: Uint8Array; width: number; height: number; model: PageModel } {
+    const size = pngSize(png);
+    if (!this.renderZoom) return { png, width: size.width, height: size.height, model };
+    const slot = this.slots.get(id);
+    if (!slot || slot.viewWidth < 1 || slot.viewHeight < 1)
+      return { png, width: size.width, height: size.height, model };
+    if (size.width === slot.viewWidth && size.height === slot.viewHeight) {
+      return { png, width: size.width, height: size.height, model };
+    }
+    return {
+      png: scalePng(png, slot.viewWidth, slot.viewHeight),
+      width: slot.viewWidth,
+      height: slot.viewHeight,
+      model: this.scaleModel(model, size.width, size.height, slot.viewWidth, slot.viewHeight),
+    };
+  }
+
+  private scaleModel(
+    model: PageModel,
+    fromWidth: number,
+    fromHeight: number,
+    toWidth: number,
+    toHeight: number,
+  ): PageModel {
+    const areas: MappedArea[] = [];
+    let focus: number | "none" = "none";
+    for (const area of model.areas) {
+      const x = mapSpan(area.x, area.w, fromWidth, toWidth);
+      const y = mapSpan(area.y, area.h, fromHeight, toHeight);
+      if (x.length < 1 || y.length < 1) continue;
+      const id = areas.length;
+      if (model.focus === area.id) focus = id;
+      const next: MappedArea = { id, x: x.start, y: y.start, w: x.length, h: y.length, type: area.type };
+      if (area.href) next.href = area.href;
+      areas.push(next);
+    }
+    return {
+      contentWidth: mapLength(model.contentWidth, fromWidth, toWidth),
+      contentHeight: mapLength(model.contentHeight, fromHeight, toHeight),
+      scrollable: model.scrollable,
+      scrollX: mapLength(model.scrollX, fromWidth, toWidth),
+      scrollY: mapLength(model.scrollY, fromHeight, toHeight),
+      areas,
+      focus,
+    };
+  }
+
   private bind(page: Page, id: number): PageSlot {
-    const slot: PageSlot = { id, page, closing: false };
+    const slot: PageSlot = {
+      id,
+      page,
+      closing: false,
+      viewWidth: 0,
+      viewHeight: 0,
+      renderWidth: 0,
+      renderHeight: 0,
+    };
     this.slots.set(id, slot);
     page.setDefaultTimeout(15_000);
     page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
