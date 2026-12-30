@@ -28,7 +28,14 @@ import {
 import type { ClientMessage } from "../protocol/messages";
 import { PROTOCOL_VERSION } from "../protocol/version";
 import type { Download, FileChooser, Page } from "playwright";
-import { BrowserPool, isKnownKey, type Capture, type RemoteSession, type SessionHooks } from "./browser";
+import {
+  BrowserPool,
+  isKnownKey,
+  isNavigationStopped,
+  type Capture,
+  type RemoteSession,
+  type SessionHooks,
+} from "./browser";
 import { basicHeader } from "./auth";
 import { DownloadRegistry } from "./downloads";
 import { ResumeRegistry, type ResumedPage } from "./resume";
@@ -132,6 +139,8 @@ export class PrpSession {
   private readonly updateTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private readonly lastUpdateAt = new Map<number, number>();
   private readonly finds = new Map<number, { query: string; index: number }>();
+  // Bumped by STOP so a navigation queued before the stop does not start.
+  private readonly loadEpoch = new Map<number, number>();
   private popupPolicy: PopupPolicy = "allow";
   private formats: FrameFormat[] = ["png"];
   private frameFormat: FrameFormat = "png";
@@ -231,8 +240,47 @@ export class PrpSession {
       void this.dispatchLive(message);
       return;
     }
+    // STOP must interrupt the load that owns the queue. Queueing it would wait
+    // until that load finished.
+    if (message.kind === "stop" && this.phase === "live") {
+      this.stopPage(message.pageId);
+      return;
+    }
+    const stamp = this.loadStamp(message);
     // Validate page ids, limits and coordinates against the preceding command's result.
-    this.enqueue(() => this.dispatchLive(message));
+    this.enqueue(async () => {
+      if (stamp && (this.loadEpoch.get(stamp.pageId) ?? 0) !== stamp.epoch) return;
+      await this.dispatchLive(message);
+    });
+  }
+
+  private loadStamp(message: ClientMessage): { pageId: number; epoch: number } | null {
+    if (
+      message.kind !== "nav" &&
+      message.kind !== "back" &&
+      message.kind !== "forward" &&
+      message.kind !== "reload"
+    ) {
+      return null;
+    }
+    return { pageId: message.pageId, epoch: this.loadEpoch.get(message.pageId) ?? 0 };
+  }
+
+  private stopPage(pageId: number): void {
+    if (!this.pages.has(pageId)) {
+      this.send(formatError("unknown page"));
+      return;
+    }
+    this.loadEpoch.set(pageId, (this.loadEpoch.get(pageId) ?? 0) + 1);
+    // Release a paused document route before telling Chromium to stop, then
+    // stop once more after that route continues.
+    this.cancelAuth(pageId);
+    const remote = this.remote;
+    remote?.stopLoading(pageId);
+    queueMicrotask(() => {
+      if (this.closed || this.remote !== remote || !remote || !remote.hasLoad(pageId)) return;
+      remote.stopLoading(pageId);
+    });
   }
 
   private dispatchHandshake(message: ClientMessage): void {
@@ -539,6 +587,10 @@ export class PrpSession {
       }
       return;
     }
+    if (message.kind === "stop") {
+      this.stopPage(message.pageId);
+      return;
+    }
     if (message.kind === "prefer") return this.applyPreference(message.key, message.value);
     if (message.kind === "list") {
       this.sendPageList();
@@ -682,16 +734,13 @@ export class PrpSession {
       const count = message.count;
       const modifiers = message.modifiers;
       if (!this.remote) return;
-      const loaded = await this.remote.withLoad(pageId, async () => {
+      await this.gestureLoad(pageId, async () => {
         const remote = this.remote;
         if (!remote || !this.pages.has(pageId)) return;
         await remote.up(pageId, point.x, point.y, button, count, modifiers);
         if (!this.pages.has(pageId)) return;
         await remote.settle(pageId);
       });
-      if (!this.pages.has(pageId)) return;
-      if (loaded) await this.pauseAfterLoad();
-      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "click") {
@@ -703,27 +752,22 @@ export class PrpSession {
       const count = message.count;
       const modifiers = message.modifiers;
       if (!this.remote) return;
-      const loaded = await this.remote.withLoad(pageId, async () => {
+      await this.gestureLoad(pageId, async () => {
         const remote = this.remote;
         if (!remote || !this.pages.has(pageId)) return;
         await remote.click(pageId, point.x, point.y, button, count, modifiers);
         if (!this.pages.has(pageId)) return;
         await remote.settle(pageId);
       });
-      if (!this.pages.has(pageId)) return;
-      if (loaded) await this.pauseAfterLoad();
-      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "type") {
       const pageId = message.pageId;
       const page = this.pages.get(pageId);
       if (!this.remote || !page?.textFocus) return;
-      const loaded = await this.remote.withLoad(pageId, async () => {
+      await this.gestureLoad(pageId, async () => {
         await this.remote?.type(pageId, message.text);
       });
-      if (loaded) await this.pauseAfterLoad();
-      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "key") {
@@ -735,11 +779,9 @@ export class PrpSession {
       const name = message.name;
       const page = this.pages.get(pageId);
       if (!this.remote || !page?.textFocus) return;
-      const loaded = await this.remote.withLoad(pageId, async () => {
+      await this.gestureLoad(pageId, async () => {
         await this.remote?.press(pageId, name, message.modifiers);
       });
-      if (loaded) await this.pauseAfterLoad();
-      await this.emitSnapshot(pageId);
     }
   }
 
@@ -823,83 +865,102 @@ export class PrpSession {
     console.info(`prp page open ${id}`);
     this.send(formatPage(id, remote.url(id)));
     this.busyPages.add(id);
-    const loaded = await remote.withLoad(id, () => remote.settle(id));
-    if (loaded) await this.pauseAfterLoad();
-    await this.emitSnapshot(id);
+    await this.gestureLoad(id, () => remote.settle(id));
   }
 
   private async navigate(pageId: number, raw: string): Promise<void> {
-    if (!this.remote || !this.pages.has(pageId)) return;
+    const remote = this.remote;
+    if (!remote || !this.pages.has(pageId)) return;
     const url = resolveNavigation(raw, this.origin, this.searchPrefix);
     if (!url) {
       this.send(formatError("navigation url is not allowed", pageId));
       return;
     }
     this.finds.delete(pageId);
+    const signal = remote.beginLoad(pageId);
     this.send(formatStatus(pageId, 1, url));
+    let failed = false;
     try {
       const path = url === "about:blank" ? url : new URL(url).pathname;
       console.info(`prp navigate ${path}`);
-      const loaded = await this.remote.withLoad(pageId, () => {
-        const remote = this.remote;
-        if (!remote) return Promise.resolve();
-        return remote.goto(pageId, url);
+      const loaded = await remote.withLoad(pageId, () => {
+        const current = this.remote;
+        if (!current) return Promise.resolve();
+        return current.goto(pageId, url);
       });
       if (this.closed || !this.remote || !this.pages.has(pageId)) return;
-      if (loaded) await this.pauseAfterLoad();
-    } catch {
+      if (!signal.aborted && loaded) await this.pauseAfterLoad(signal);
+    } catch (error) {
       if (this.closed) return;
-      console.info("prp navigate failed");
-      this.send(formatError("navigation failed", pageId));
-      if (this.remote && this.pages.has(pageId)) this.send(formatStatus(pageId, 0, this.remote.url(pageId)));
-      return;
+      if (!(signal.aborted || isNavigationStopped(error))) {
+        failed = true;
+        console.info("prp navigate failed");
+        this.send(formatError("navigation failed", pageId));
+        if (this.remote && this.pages.has(pageId)) this.send(formatStatus(pageId, 0, this.remote.url(pageId)));
+      }
+    } finally {
+      remote.finishLoad(pageId);
     }
+    if (failed || this.closed || !this.remote || !this.pages.has(pageId)) return;
     await this.emitSnapshot(pageId);
   }
 
   private async travel(pageId: number, direction: "back" | "forward"): Promise<void> {
-    if (!this.remote || !this.pages.has(pageId)) return;
+    const remote = this.remote;
+    if (!remote || !this.pages.has(pageId)) return;
     this.finds.delete(pageId);
-    this.send(formatStatus(pageId, 1, this.remote.url(pageId)));
+    const signal = remote.beginLoad(pageId);
+    this.send(formatStatus(pageId, 1, remote.url(pageId)));
     let loaded = false;
     try {
-      loaded = await this.remote.withLoad(pageId, async () => {
-        const remote = this.remote;
-        if (!remote) return;
-        if (direction === "back") await remote.back(pageId);
-        else await remote.forward(pageId);
+      loaded = await remote.withLoad(pageId, async () => {
+        const current = this.remote;
+        if (!current) return;
+        if (direction === "back") await current.back(pageId);
+        else await current.forward(pageId);
       });
-    } catch {
-      this.send(formatError("navigation failed", pageId));
+      if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+      if (!signal.aborted && loaded) await this.pauseAfterLoad(signal);
+    } catch (error) {
+      if (this.closed) return;
+      if (!(signal.aborted || isNavigationStopped(error))) this.send(formatError("navigation failed", pageId));
+    } finally {
+      remote.finishLoad(pageId);
     }
     if (this.closed || !this.remote || !this.pages.has(pageId)) return;
-    if (loaded) await this.pauseAfterLoad();
     await this.emitSnapshot(pageId);
   }
 
   private async reloadPage(pageId: number): Promise<void> {
-    if (!this.remote || !this.pages.has(pageId)) return;
-    const current = this.remote.url(pageId);
+    const remote = this.remote;
+    if (!remote || !this.pages.has(pageId)) return;
+    const current = remote.url(pageId);
     this.finds.delete(pageId);
+    const signal = remote.beginLoad(pageId);
     this.send(formatStatus(pageId, 1, current));
+    let failed = false;
     try {
       const path = current === "about:blank" ? current : new URL(current).pathname;
       console.info(`prp reload ${path}`);
-      const loaded = await this.remote.withLoad(pageId, () => {
-        const remote = this.remote;
-        if (!remote) return Promise.resolve();
-        return remote.reload(pageId);
+      const loaded = await remote.withLoad(pageId, () => {
+        const next = this.remote;
+        if (!next) return Promise.resolve();
+        return next.reload(pageId);
       });
       if (this.closed || !this.remote || !this.pages.has(pageId)) return;
-      if (loaded) await this.pauseAfterLoad();
-    } catch {
+      if (!signal.aborted && loaded) await this.pauseAfterLoad(signal);
+    } catch (error) {
       if (this.closed) return;
-      console.info("prp reload failed");
-      this.send(formatError("navigation failed", pageId));
-      if (this.remote && this.pages.has(pageId)) this.send(formatStatus(pageId, 0, this.remote.url(pageId)));
-      return;
+      if (!(signal.aborted || isNavigationStopped(error))) {
+        failed = true;
+        console.info("prp reload failed");
+        this.send(formatError("navigation failed", pageId));
+        if (this.remote && this.pages.has(pageId)) this.send(formatStatus(pageId, 0, this.remote.url(pageId)));
+      }
+    } finally {
+      remote.finishLoad(pageId);
     }
-    if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+    if (failed || this.closed || !this.remote || !this.pages.has(pageId)) return;
     await this.emitSnapshot(pageId);
   }
 
@@ -1027,10 +1088,39 @@ export class PrpSession {
   }
 
   // Spontaneous updates already follow a slow paint. With those off, hold the
-  // snapshot until PRP_LOAD_DELAY_MS after the document load event.
-  private async pauseAfterLoad(): Promise<void> {
-    if (this.updateInterval !== null || this.loadDelayMs <= 0 || this.closed) return;
-    await new Promise((resolve) => setTimeout(resolve, this.loadDelayMs));
+  // snapshot until PRP_LOAD_DELAY_MS after the document load event. STOP ends the wait.
+  private async pauseAfterLoad(signal?: AbortSignal): Promise<void> {
+    if (this.updateInterval !== null || this.loadDelayMs <= 0 || this.closed || signal?.aborted) return;
+    await new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const finish = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      timer = setTimeout(finish, this.loadDelayMs);
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+  }
+
+  // A click, key, or popup load can be stopped. The snapshot is the page that remains.
+  private async gestureLoad(pageId: number, action: () => Promise<void>): Promise<void> {
+    const remote = this.remote;
+    if (!remote || !this.pages.has(pageId)) return;
+    const signal = remote.beginLoad(pageId);
+    let loaded = false;
+    try {
+      loaded = await remote.withLoad(pageId, action);
+      if (this.closed || !this.pages.has(pageId)) return;
+      if (!signal.aborted && loaded) await this.pauseAfterLoad(signal);
+    } catch (error) {
+      if (this.closed) return;
+      if (!(signal.aborted || isNavigationStopped(error))) throw error;
+    } finally {
+      remote.finishLoad(pageId);
+    }
+    if (this.closed || !this.pages.has(pageId)) return;
+    await this.emitSnapshot(pageId);
   }
 
   private frameOptions(): {
@@ -1348,11 +1438,21 @@ export class PrpSession {
     this.authChallenges.delete(match[0]);
     match[1].resolve(value === "" ? null : basicHeader(value));
     this.enqueue(async () => {
-      if (!this.remote || !this.pages.has(pageId)) return;
+      const remote = this.remote;
+      if (!remote || !this.pages.has(pageId)) return;
       this.busyPages.add(pageId);
-      await this.remote.waitForNewerNav(pageId, seen);
-      if (this.closed || !this.remote || !this.pages.has(pageId)) return;
-      if (this.remote.mainNavCount(pageId) > seen) await this.pauseAfterLoad();
+      const signal = remote.beginLoad(pageId);
+      try {
+        await remote.waitForNewerNav(pageId, seen);
+        if (this.closed || !this.remote || !this.pages.has(pageId)) return;
+        if (!signal.aborted && remote.mainNavCount(pageId) > seen) await this.pauseAfterLoad(signal);
+      } catch (error) {
+        if (this.closed) return;
+        if (!(signal.aborted || isNavigationStopped(error))) throw error;
+      } finally {
+        remote.finishLoad(pageId);
+      }
+      if (this.closed || !this.pages.has(pageId)) return;
       await this.emitSnapshot(pageId);
     });
   }

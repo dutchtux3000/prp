@@ -110,6 +110,7 @@ Features are short tokens. Both sides advertise support; only the intersection i
 **Base protocol (always available, no feature flag required):**
 
 - History (`BACK`, `FORWARD`, `RELOAD`, `HISTORY`)
+- Stop (`STOP`)
 - Refresh (`REFRESH`)
 - Ping (`PING` / `PONG`)
 - Shutdown (`SHUTDOWN`, `QUIT`)
@@ -186,6 +187,7 @@ The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `mu
 | Open words that are not an address | `NAV` with the search text |
 | Back, and forward through history | `BACK`, `FORWARD` |
 | Reload the document | `RELOAD` |
+| Stop the page from loading | `STOP` |
 | Take a new picture of the loaded page | `REFRESH` |
 | Click a point in the picture | `CLICK page_id x y` |
 | Move up or down by one viewport | `SCROLL` |
@@ -218,7 +220,7 @@ PREFER scale 1
 READY
 ```
 
-**Level 2** is the rest of this protocol. A client may use any part of it. For each part below that names a feature, the client offers that feature.
+**Level 2** is the rest of this protocol, including every base command. A Level 2 client must be able to send `STOP`. A client may use any other part of this protocol. For each part below that names a feature, the client offers that feature.
 
 - More than one page: feature `multipage`, the commands `NEWPAGE`, `CLOSE`, and `LIST`, the replies `PAGES` and `PAGE`.
 - Browser popups: feature `newpage` and `PREFER newpage` with `allow`, `block`, or `samepage`. Section 7 defines how the two features interact.
@@ -283,6 +285,7 @@ NAV page_id target
 BACK page_id
 FORWARD page_id
 RELOAD page_id
+STOP page_id
 ```
 
 **Server → Client**
@@ -300,6 +303,12 @@ HISTORY page_id can_back can_forward
 - `can_back` / `can_forward` are `0` or `1`.
 - `RELOAD` reloads the current document for that page. It needs no feature flag. The server sends `STATUS` with `loading` 1 and the current URL, drops any active search on that page, then sends a snapshot when the reload finishes.
 - A failed reload sends `ERROR` with that page id and the text `navigation failed`, then `STATUS` with `loading` 0 and the current URL.
+- `STOP` stops document loading on that page. It needs no feature flag. Level 1 and Level 2 clients must be able to send it. The server handles it immediately and does not queue it behind the load. A client keeps reading while a load is outstanding and may send `STOP` before that load finishes.
+- `STOP` applies to an in-progress `NAV`, `BACK`, `FORWARD`, or `RELOAD`, including one that has not started, to a document load one of those commands is waiting on, and to the post-load settling delay. It also ends a document-load wait already started by a click, key, or type. It does not discard a click, key, or type that has not started. Other pages, downloads, and uploads are left as they are.
+- The server stops the browser from loading that page and ends the navigation timer for that load. A pending Basic challenge for that page is cancelled. `STOP` does not send `ERROR navigation failed`.
+- When a load is in progress, the server sends one snapshot of the document that remains. That snapshot ends with `STATUS` loading 0 and does not send `CHANGED`. If the new document never committed, the snapshot is the previous page. A `STOP` that cancels a queued `NAV`, `BACK`, `FORWARD`, or `RELOAD` before `STATUS` loading 1 was sent does nothing further.
+- If that page is not loading and no `NAV`, `BACK`, `FORWARD`, or `RELOAD` for it is waiting to start, `STOP` does nothing: no error and no snapshot.
+- `STOP` with any field other than the page id is `ERROR invalid STOP`.
 - An unknown page id sends `ERROR unknown page`.
 
 ### 9. Viewport, Scrolling and Size
@@ -660,7 +669,7 @@ These values describe the reference implementation. Other servers can have diffe
 | WebSocket idle timeout | 120 seconds. For long idle periods a client can send a PRP `PING` every 60 seconds and handle `PONG`. |
 | Incoming WebSocket payload | 1 MiB at the server. This limit does not bound image sizes received by the client. |
 | Incoming control line | 65,536 UTF-16 code units after UTF-8 decoding, including the line ending. The wire encoding is UTF-8. |
-| Document navigation | 15-second navigation timer, suspended during a pending Basic challenge. With updates off, allow an additional settling delay after document load (default 2 seconds). |
+| Document navigation | 15-second navigation timer, suspended during a pending Basic challenge. `STOP` ends that timer and the settling delay for that page. With updates off, allow an additional settling delay after document load (default 2 seconds). |
 | Resume | Retained for 60 seconds after an eligible disconnect. See section 6.5. |
 | Formats | `png`, `jpeg`, `gif` in server preference order. Omitting `FORMATS` offers only `png`. Default JPEG quality is 75. |
 | Updates | Off by default. `on` allows up to 4 per second per page. Explicit rates are 1–30. |
@@ -679,6 +688,7 @@ The states below are local implementation guidance. They add no wire tokens.
 | Handshaking | Rejection and close | Return to Disconnected. On `ERROR resume failed`, discard the stale id. A fresh session requires another connection without that id. |
 | Active | `ERROR` | Report the failure for the indicated page or session. Keep reading while connected. An error need not close the socket. |
 | Active | Unexpected socket loss | Invalidate transfers and pending challenges. If eligible, reconnect within the retention window. Otherwise return to Disconnected. |
+| Active | User stops the load | Send `STOP page_id` and keep reading. The snapshot that follows ends loading. |
 | Active | User ends session | Send `QUIT`, forget the id and wait for closure. |
 | Any connected state | `SHUTDOWN` | Stop sending commands and return to Disconnected on close. On `SHUTDOWN resumed`, another socket owns the session. Do not reconnect automatically. |
 
@@ -693,7 +703,7 @@ Use complete WebSocket messages, reassembling transport fragments if the library
 1. For a text message, apply section 3 and split only the fixed fields. Preserve the remaining text, including spaces, for fields such as titles, queries and realms. `TITLE 0` clears the title. A bare `FEATURES` means no negotiated features.
 2. On `FRAME` or `TEST`, save the header. The very next message must be binary with exactly the declared byte count. Check dimensions, lengths and local memory limits before allocating. Verify decoded dimensions against the header. A `TEST` image never replaces a page.
 3. On `MAP`, collect exactly the indicated number of `AREA` lines for that page, then replace its previous map. Zero clears it immediately. Level 1 can discard those lines. Apply the same counting rule to `PAGES` and `PAGE`. A standalone `PAGE` adds a page.
-4. Keep processing incoming messages while a command is pending. In particular, answer `AUTHREQ` before waiting for navigation to finish. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
+4. Keep processing incoming messages while a command is pending. In particular, answer `AUTHREQ` before waiting for navigation to finish, and send `STOP` to end a load that is still running. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
 
 If a binary payload is missing, unexpected or the wrong length, discard the pending data. For an invalid image, out-of-bounds patch or interrupted batch, a safe recovery is to close and reconnect, using resume if available. Discard stale asynchronous decode results from the old connection. A `REFRESH` without `full`, when `partial` is negotiated, can omit the image. `REFRESH page_id full` replaces the page picture with a full viewport frame.
 
@@ -941,6 +951,7 @@ Use this checklist for interoperability testing. Record the server version, offe
 - [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta and that the following `SIZE` reports `scroll_y` 160. Return to the top with `SCROLL 0 0 0`.
 - [ ] Open a document that scrolls itself, such as a fragment link. Show the position from `SIZE`. Do not send `SCROLL` until the user moves.
 - [ ] Send `VIEW 0 640 480 1` and verify the full frame dimensions. Navigate to `/tests`, then exercise `BACK 0`, `FORWARD 0`, `RELOAD 0` and `REFRESH 0`. Check the URL and history flags.
+- [ ] While a document is loading, send `STOP` with that page id. The server stops the load and answers with a snapshot whose `STATUS` has loading 0. It does not send `navigation failed`. `STOP` needs no feature flag.
 - [ ] For each negotiated format, decode its `TEST` response without changing the displayed page. An omitted size is 640×480. Check download handling with the first transfer in section 26.4.
 - [ ] Simulate a truncated image and an unexpected binary message. Verify safe recovery. Exercise section 26.5, answer an incoming `PING` and end a live session with `QUIT`.
 

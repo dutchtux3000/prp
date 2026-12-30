@@ -57,6 +57,9 @@ test("parses the client offer and preserves free text", () => {
   expect(parseClientLine("AUTH 0")).toMatchObject({ kind: "invalid" });
   expect(parseClientLine("RELOAD 0")).toEqual({ kind: "reload", pageId: 0 });
   expect(parseClientLine("RELOAD")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("STOP 0")).toEqual({ kind: "stop", pageId: 0 });
+  expect(parseClientLine("STOP")).toMatchObject({ kind: "invalid" });
+  expect(parseClientLine("STOP 0 extra")).toMatchObject({ kind: "invalid" });
   expect(parseClientLine("NEXT 0")).toEqual({ kind: "next", pageId: 0 });
   expect(parseClientLine("PREV 0")).toEqual({ kind: "prev", pageId: 0 });
   expect(parseClientLine("CLEAR 0")).toEqual({ kind: "clear", pageId: 0 });

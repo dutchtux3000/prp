@@ -57,6 +57,8 @@ export function parseClientLine(line: string): ClientMessage {
       return parsePageOnly("forward", rest);
     case "RELOAD":
       return parsePageOnly("reload", rest);
+    case "STOP":
+      return parseStop(rest);
     case "VIEW":
       return parseView(rest);
     case "SCROLL":
@@ -144,6 +146,13 @@ function parseRefresh(rest: string): ClientMessage {
   const mode = tokens[1];
   if (mode !== undefined && mode !== "full") return invalid("REFRESH", "invalid REFRESH");
   return { kind: "refresh", pageId, full: mode === "full" };
+}
+
+function parseStop(rest: string): ClientMessage {
+  const tokens = splitTokens(rest);
+  const pageId = pageIdOf(tokens?.[0] ?? "");
+  if (tokens === null || pageId === null || tokens.length !== 1) return invalid("STOP", "invalid STOP");
+  return { kind: "stop", pageId };
 }
 
 function parsePageOnly(

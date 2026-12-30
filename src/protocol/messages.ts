@@ -23,6 +23,7 @@ export type ClientMessage =
   | { kind: "back"; pageId: number }
   | { kind: "forward"; pageId: number }
   | { kind: "reload"; pageId: number }
+  | { kind: "stop"; pageId: number }
   | { kind: "view"; pageId: number; width: number; height: number; scale?: number }
   | { kind: "scroll"; pageId: number; x: number; y: number }
   | { kind: "mouse"; pageId: number; x: number; y: number; modifiers: Modifier[] }

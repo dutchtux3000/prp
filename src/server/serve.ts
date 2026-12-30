@@ -14,6 +14,7 @@ import { DEFAULT_RESUME_TTL_MS, ResumeRegistry } from "./resume";
 import { loadDelayMsFromEnv } from "./load-delay";
 import { assertPinnedRuntime } from "./runtime";
 import { articleMedia } from "./article-media";
+import { stallHoldResponse } from "./stall";
 import { PrpSession } from "./session";
 import clientCss from "../client/client.css" with { type: "text" };
 import clientHtml from "../client/index.html" with { type: "text" };
@@ -32,6 +33,7 @@ import updatesHtml from "./pages/updates.html" with { type: "text" };
 import uploadHtml from "./pages/upload.html" with { type: "text" };
 import uaHtml from "./pages/ua.html" with { type: "text" };
 import articleHtml from "./pages/article.html" with { type: "text" };
+import stallHtml from "./pages/stall.html" with { type: "text" };
 
 export { slowDownloadState } from "./files";
 
@@ -100,6 +102,11 @@ const pages: Record<string, string> = {
   "/tests/ua": htmlText(uaHtml),
   "/tests/article": htmlText(articleHtml),
 };
+
+function stallToken(raw: string | null): string {
+  if (raw && /^[A-Za-z0-9_-]{1,64}$/.test(raw)) return raw;
+  return "plain";
+}
 
 function html(body: string, contentType: string): Response {
   return new Response(body, {
@@ -228,6 +235,15 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       if (url.pathname === "/assets/client.js") return html(assets.js, "text/javascript; charset=utf-8");
       const picture = articleMedia[url.pathname];
       if (picture) return jpeg(picture);
+      if (url.pathname === "/tests/stall") {
+        const token = stallToken(url.searchParams.get("token"));
+        return html(stallHtml.replaceAll("__TOKEN__", token), "text/html; charset=utf-8");
+      }
+      const hold = /^\/tests\/stall\/hold\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
+      if (hold?.[1]) {
+        server.timeout(req, 0);
+        return stallHoldResponse(hold[1], req.signal);
+      }
       const page = pages[url.pathname];
       if (page) return html(page, "text/html; charset=utf-8");
       if (url.pathname === "/tests/auth") return authResponse(req);

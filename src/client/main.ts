@@ -42,6 +42,7 @@ const navForm = requiredElement<HTMLFormElement>("#nav");
 const backButton = requiredElement<HTMLButtonElement>("#back");
 const forwardButton = requiredElement<HTMLButtonElement>("#forward");
 const reloadButton = requiredElement<HTMLButtonElement>("#reload");
+const stopButton = requiredElement<HTMLButtonElement>("#stop");
 const goButton = requiredElement<HTMLButtonElement>("#go");
 const testsButton = requiredElement<HTMLButtonElement>("#tests");
 const configButton = requiredElement<HTMLButtonElement>("#config");
@@ -152,6 +153,7 @@ type PageView = {
   findQuery: string | null;
   findLabel: string;
   changed: boolean;
+  loading: boolean;
 };
 
 const pages = new Map<number, PageView>();
@@ -189,6 +191,7 @@ function ensurePage(id: number): PageView {
     findQuery: null,
     findLabel: "",
     changed: false,
+    loading: false,
   };
   pages.set(id, page);
   return page;
@@ -260,6 +263,7 @@ function applyPage(page: PageView): void {
   renderScrollbars(page);
   renderMapOverlay(page);
   syncViewForm(page, true);
+  syncStop();
 }
 
 function showFind(page: PageView): void {
@@ -278,6 +282,26 @@ function selectPage(id: number): void {
 
 function setStatus(text: string): void {
   statusEl.textContent = text;
+}
+
+function syncStop(): void {
+  const page = currentPage();
+  stopButton.disabled = !ready || page?.loading !== true;
+  if (!ready || !page) return;
+  if (page.loading) setStatus("loading");
+  else if (statusEl.textContent === "loading") setStatus("ready");
+}
+
+function markLoading(): void {
+  const page = currentPage();
+  if (!page) return;
+  page.loading = true;
+  syncStop();
+}
+
+function sendLoad(line: string): void {
+  markLoading();
+  sendLine(line);
 }
 
 function sameOriginTransfer(raw: string): string | null {
@@ -445,6 +469,7 @@ function setReady(value: boolean): void {
   syncFind();
   refreshButton.disabled = !value;
   applyHistory();
+  syncStop();
   if (value) flushPendingView();
 }
 
@@ -1237,6 +1262,7 @@ function onServerMessage(message: ServerMessage): void {
     case "status": {
       const page = pages.get(message.pageId);
       if (!page) break;
+      page.loading = message.loading === 1;
       if (message.loading === 1) {
         resetScroll(page);
         page.findQuery = null;
@@ -1250,6 +1276,7 @@ function onServerMessage(message: ServerMessage): void {
       } else if (message.pageId === activeId) {
         setStatus("ready");
       }
+      syncStop();
       page.url = message.url;
       if (message.pageId === activeId) showRemoteUrl(message.url);
       if (!page.title) renderTabs();
@@ -1597,7 +1624,7 @@ testsButton.addEventListener("click", () => {
   if (page) resetScroll(page);
   urlInput.value = "/tests";
   shownUrl = urlInput.value;
-  sendLine(`NAV ${activeId} /tests`);
+  sendLoad(`NAV ${activeId} /tests`);
 });
 configButton.addEventListener("click", () => {
   if (configButton.disabled) return;
@@ -1605,7 +1632,7 @@ configButton.addEventListener("click", () => {
   if (page) resetScroll(page);
   urlInput.value = "/config";
   shownUrl = urlInput.value;
-  sendLine(`NAV ${activeId} /config`);
+  sendLoad(`NAV ${activeId} /config`);
 });
 aboutButton.addEventListener("click", () => {
   if (aboutButton.disabled) return;
@@ -1613,7 +1640,7 @@ aboutButton.addEventListener("click", () => {
   if (page) resetScroll(page);
   urlInput.value = "/about";
   shownUrl = urlInput.value;
-  sendLine(`NAV ${activeId} /about`);
+  sendLoad(`NAV ${activeId} /about`);
 });
 navForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1623,17 +1650,24 @@ navForm.addEventListener("submit", (event) => {
   if (page) resetScroll(page);
   urlInput.value = target;
   shownUrl = target;
-  sendLine(`NAV ${activeId} ${target}`);
+  sendLoad(`NAV ${activeId} ${target}`);
 });
 
 backButton.addEventListener("click", () => {
-  if (!backButton.disabled) sendLine(`BACK ${activeId}`);
+  if (!backButton.disabled) sendLoad(`BACK ${activeId}`);
 });
 forwardButton.addEventListener("click", () => {
-  if (!forwardButton.disabled) sendLine(`FORWARD ${activeId}`);
+  if (!forwardButton.disabled) sendLoad(`FORWARD ${activeId}`);
 });
 reloadButton.addEventListener("click", () => {
-  if (!reloadButton.disabled) sendLine(`RELOAD ${activeId}`);
+  if (!reloadButton.disabled) sendLoad(`RELOAD ${activeId}`);
+});
+stopButton.addEventListener("click", () => {
+  if (stopButton.disabled) return;
+  const page = currentPage();
+  if (page) page.loading = false;
+  syncStop();
+  sendLine(`STOP ${activeId}`);
 });
 newPageButton.addEventListener("click", () => {
   if (!newPageButton.disabled) sendLine("NEWPAGE");

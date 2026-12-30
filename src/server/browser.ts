@@ -24,6 +24,18 @@ async function chromiumLauncher(): Promise<BrowserType> {
 }
 
 const NAV_TIMEOUT_MS = 15_000;
+const STOP_SETTLE_MS = 2_000;
+
+export class NavigationStopped extends Error {
+  constructor() {
+    super("navigation stopped");
+    this.name = "NavigationStopped";
+  }
+}
+
+export function isNavigationStopped(error: unknown): boolean {
+  return error instanceof NavigationStopped;
+}
 
 // The headless shell's own client hints, with HeadlessChrome renamed to Google Chrome.
 const CHROME_GREASE = { brand: "Not/A)Brand", version: "8" };
@@ -327,6 +339,8 @@ export class RemoteSession {
   private navTimer: ReturnType<typeof setTimeout> | null = null;
   private navReject: ((error: Error) => void) | null = null;
   private navGeneration = 0;
+  private navPageId: number | null = null;
+  private readonly loads = new Map<number, AbortController>();
   private readonly navCounts = new Map<number, number>();
   private readonly identityClients = new WeakMap<Page, CDPSession>();
 
@@ -452,23 +466,55 @@ export class RemoteSession {
     slot.closing = true;
     this.slots.delete(id);
     this.navCounts.delete(id);
+    this.loads.get(id)?.abort();
+    this.loads.delete(id);
     await slot.page.close().catch(() => {});
   }
 
+  beginLoad(id: number): AbortSignal {
+    const controller = new AbortController();
+    this.loads.set(id, controller);
+    return controller.signal;
+  }
+
+  finishLoad(id: number): void {
+    this.loads.delete(id);
+  }
+
+  hasLoad(id: number): boolean {
+    return this.loads.has(id);
+  }
+
+  // Tell Chromium to stop, then abort the server-side wait for this page.
+  stopLoading(id: number): void {
+    const slot = this.slots.get(id);
+    if (slot && !slot.page.isClosed()) {
+      const client = this.identityClients.get(slot.page);
+      if (client) void client.send("Page.stopLoading").catch(() => {});
+      else void slot.page.evaluate(() => window.stop()).catch(() => {});
+    }
+    this.loads.get(id)?.abort();
+    if (this.navPageId !== id) return;
+    const reject = this.navReject;
+    this.navReject = null;
+    this.clearNavTimer();
+    reject?.(new NavigationStopped());
+  }
+
   async goto(id: number, url: string): Promise<void> {
-    await this.withNavTimeout(() => this.page(id).goto(url, { waitUntil: "load", timeout: 0 }));
+    await this.withNavTimeout(id, () => this.page(id).goto(url, { waitUntil: "load", timeout: 0 }));
   }
 
   async back(id: number): Promise<void> {
-    await this.withNavTimeout(() => this.page(id).goBack({ waitUntil: "load", timeout: 0 }));
+    await this.withNavTimeout(id, () => this.page(id).goBack({ waitUntil: "load", timeout: 0 }));
   }
 
   async forward(id: number): Promise<void> {
-    await this.withNavTimeout(() => this.page(id).goForward({ waitUntil: "load", timeout: 0 }));
+    await this.withNavTimeout(id, () => this.page(id).goForward({ waitUntil: "load", timeout: 0 }));
   }
 
   async reload(id: number): Promise<void> {
-    await this.withNavTimeout(() => this.page(id).reload({ waitUntil: "load", timeout: 0 }));
+    await this.withNavTimeout(id, () => this.page(id).reload({ waitUntil: "load", timeout: 0 }));
   }
 
   mainNavCount(id: number): number {
@@ -478,15 +524,18 @@ export class RemoteSession {
   // Poll without a CDP command. A screenshot or load-state wait before the
   // document commits keeps the new page from replacing the previous frame.
   async waitForNewerNav(id: number, seen: number): Promise<void> {
+    const signal = this.loads.get(id)?.signal;
     const deadline = Date.now() + NAV_TIMEOUT_MS;
     while (Date.now() < deadline) {
+      if (signal?.aborted) throw new NavigationStopped();
       const slot = this.slots.get(id);
       if (!slot || slot.page.isClosed() || this.closed) return;
       if ((this.navCounts.get(id) ?? 0) > seen) {
-        await slot.page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {});
+        await this.raceSignal(signal, slot.page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {}));
+        if (signal?.aborted) throw new NavigationStopped();
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await this.delay(10, signal);
     }
   }
 
@@ -584,7 +633,10 @@ export class RemoteSession {
   async settle(id: number): Promise<void> {
     const page = this.slots.get(id)?.page;
     if (!page || page.isClosed()) return;
-    await page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {});
+    const signal = this.loads.get(id)?.signal;
+    if (signal?.aborted) throw new NavigationStopped();
+    await this.raceSignal(signal, page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {}));
+    if (signal?.aborted) throw new NavigationStopped();
   }
 
   // True when this action dispatched a document load. The listener is attached
@@ -599,13 +651,16 @@ export class RemoteSession {
     const onLoad = () => {
       loaded = true;
     };
+    const signal = this.loads.get(id)?.signal;
     page.on("load", onLoad);
     try {
-      await action();
+      await this.raceSignal(signal, action());
+      if (signal?.aborted) throw new NavigationStopped();
       if (!loaded && !page.isClosed()) {
         const pending = await page.evaluate(() => document.readyState !== "complete").catch(() => false);
         if (pending) {
-          await page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {});
+          await this.raceSignal(signal, page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {}));
+          if (signal?.aborted) throw new NavigationStopped();
           loaded = await page.evaluate(() => document.readyState === "complete").catch(() => false);
         }
       }
@@ -728,6 +783,8 @@ export class RemoteSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    for (const controller of this.loads.values()) controller.abort();
+    this.loads.clear();
     const reject = this.navReject;
     this.clearNavTimer();
     this.navReject = null;
@@ -1099,22 +1156,80 @@ export class RemoteSession {
   }
 
   // Playwright's own timeout stays off (timeout 0) so only this timer runs.
-  // Pause it while any Basic challenge is waiting.
-  private async withNavTimeout(work: () => Promise<unknown>): Promise<void> {
+  // Pause it while any Basic challenge is waiting. A stop ends the race and
+  // then waits briefly for Chromium so the snapshot is not taken mid-commit.
+  private async withNavTimeout(pageId: number, work: () => Promise<unknown>): Promise<void> {
+    const signal = this.loads.get(pageId)?.signal;
+    if (signal?.aborted) throw new NavigationStopped();
     let rejectTimer: ((error: Error) => void) | null = null;
     const timed = new Promise<never>((_, reject) => {
       rejectTimer = reject;
     });
+    this.navPageId = pageId;
     this.navReject = (error) => rejectTimer?.(error);
     this.armNavTimer();
     const pending = Promise.resolve().then(work);
     void pending.catch(() => {});
+    const racers: Array<Promise<unknown>> = [pending, timed];
+    if (signal) racers.push(this.abortPromise(signal));
+    let stopped = signal?.aborted === true;
     try {
-      await Promise.race([pending, timed]);
+      await Promise.race(racers);
+    } catch (error) {
+      if (signal?.aborted || isNavigationStopped(error)) stopped = true;
+      else throw error;
     } finally {
       this.clearNavTimer();
       this.navReject = null;
+      if (this.navPageId === pageId) this.navPageId = null;
     }
+    if (!stopped && !signal?.aborted) return;
+    await Promise.race([pending.catch(() => {}), this.delay(STOP_SETTLE_MS)]);
+    throw new NavigationStopped();
+  }
+
+  private abortPromise(signal: AbortSignal): Promise<never> {
+    if (signal.aborted) return Promise.reject(new NavigationStopped());
+    return new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new NavigationStopped()), { once: true });
+    });
+  }
+
+  private raceSignal<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
+    if (!signal) return work;
+    if (signal.aborted) return Promise.reject(new NavigationStopped());
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener("abort", onAbort);
+        reject(new NavigationStopped());
+      };
+      signal.addEventListener("abort", onAbort);
+      work.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  private delay(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(new NavigationStopped());
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new NavigationStopped());
+      };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    });
   }
 
   private page(id: number): Page {
