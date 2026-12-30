@@ -107,7 +107,7 @@ function html(body: string, contentType: string): Response {
   });
 }
 
-function jpeg(body: Uint8Array): Response {
+function jpeg(body: Uint8Array<ArrayBuffer>): Response {
   return new Response(body, {
     headers: {
       "content-type": "image/jpeg",

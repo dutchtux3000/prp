@@ -6,7 +6,7 @@ Do not claim full v1 conformance. Do not start packaging, image publishing, nati
 
 ## Runtime
 
-Pin Bun 1.5.0, `flashwright@1.64.1-flashwright.19`, and Chromium 159.0.8154.6 (Playwright revision 1255, headless shell). Import `playwright` from this repo. A script that imports a global Playwright looks for the wrong Chromium. Launch the server browser with `chromiumSandbox: true`. Leave Playwright's `--disable-dev-shm-usage`.
+Pin Bun 1.5.0, `flashwright@1.64.1-flashwright.22`, and Chromium 159.0.8154.6 (Playwright revision 1255, headless shell). Import `playwright` from this repo. A script that imports a global Playwright looks for the wrong Chromium. Launch the server browser with `chromiumSandbox: true`. Leave Playwright's `--disable-dev-shm-usage`.
 
 The client HTML, CSS, and browser bundle are loaded when the process starts. A running `bun src/server/main.ts`, or a container named `prp` on port 4173, keeps the old code. Do not kill that process. Tell the user to restart it.
 

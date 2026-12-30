@@ -147,7 +147,7 @@ function parseRefresh(rest: string): ClientMessage {
 }
 
 function parsePageOnly(
-  kind: "close" | "back" | "forward" | "reload" | "next" | "prev" | "clear" | "refresh",
+  kind: "close" | "back" | "forward" | "reload" | "next" | "prev" | "clear",
   rest: string,
 ): ClientMessage {
   const tokens = splitTokens(rest);

@@ -18,10 +18,10 @@
     "@warblerjs/view": "0.7.0",
     "gifenc": "1.0.3",
     "jpeg-js": "^0.4.4",
-    "playwright": "npm:flashwright@1.64.1-flashwright.19"
+    "playwright": "npm:flashwright@1.64.1-flashwright.22"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }
