@@ -3,3 +3,5 @@ dist/
 playwright-report/
 test-results/
 blob-report/
+prp.toml
+prp.toml.*.tmp

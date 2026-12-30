@@ -17,7 +17,7 @@
 #     -p 127.0.0.1:4173:4173 \
 #     prp:local
 
-FROM oven/bun:1.4.5 AS build
+FROM oven/bun:1.5.0 AS build
 WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
@@ -32,7 +32,7 @@ RUN bun run build
 FROM ubuntu:24.04 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=bind,from=build,source=/src,target=/deps,ro \
-    --mount=type=bind,from=oven/bun:1.4.5,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
+    --mount=type=bind,from=oven/bun:1.5.0,source=/usr/local/bin/bun,target=/usr/local/bin/bun \
     apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini \
     && cd /deps \

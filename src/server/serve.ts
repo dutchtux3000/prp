@@ -1,5 +1,7 @@
 import { isIP } from "node:net";
 import { authResponse } from "./auth";
+import { CONFIG_FILENAME, type ServerConfig } from "./config";
+import { configResponse } from "./config-page";
 import { searchPrefix } from "./location";
 import { BrowserPool } from "./browser";
 import { browserClientSource } from "./client-bundle.ts" with { type: "macro" };
@@ -43,6 +45,8 @@ export type ServerOptions = {
   pool?: BrowserPool;
   /** Lay the page out at viewport/scale and scale the picture back. Default is CSS zoom. */
   renderZoom?: boolean;
+  /** TOML file `/config` reads and writes. Defaults to `prp.toml` in the working directory. */
+  configPath?: string;
 };
 
 export type RunningServer = {
@@ -127,6 +131,11 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     }
   }
   const search = searchPrefix(options.searchEngine);
+  const configPath = options.configPath ?? CONFIG_FILENAME;
+  const runningConfig: ServerConfig = {
+    searchEngine: search,
+    zoom: options.renderZoom === true ? "render" : "css",
+  };
   const pool = options.pool ?? new BrowserPool(options.renderZoom === true);
   const ownsPool = options.pool === undefined;
   if (ownsPool) await pool.start();
@@ -198,6 +207,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       if (url.pathname.startsWith("/files/slow/")) server.timeout(req, 0);
       const file = fileResponse(url, req);
       if (file) return file;
+      if (url.pathname === "/config") return configResponse(req, configPath, runningConfig);
       if (req.method !== "GET" && req.method !== "HEAD") {
         return new Response("method not allowed", { status: 405 });
       }

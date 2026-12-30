@@ -14,4 +14,6 @@ ignorePatterns = [
   "!/tsconfig.json",
   # Preserve intentional whitespace in the browser fixtures.
   "/src/server/pages/*.html",
+  # Warbler directives are not HTML. Formatting splits @if and @else.
+  "/src/server/views/*.html",
 ]

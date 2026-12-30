@@ -1,4 +1,4 @@
-const DEFAULT_SEARCH_ENGINE = "https://duckduckgo.com/search?q=";
+export const DEFAULT_SEARCH_ENGINE = "https://duckduckgo.com/search?q=";
 
 function webUrl(url: URL | null): string | null {
   if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return null;

@@ -43,6 +43,7 @@ const forwardButton = requiredElement<HTMLButtonElement>("#forward");
 const reloadButton = requiredElement<HTMLButtonElement>("#reload");
 const goButton = requiredElement<HTMLButtonElement>("#go");
 const testsButton = requiredElement<HTMLButtonElement>("#tests");
+const configButton = requiredElement<HTMLButtonElement>("#config");
 const probeButton = requiredElement<HTMLButtonElement>("#probe");
 const settingsDialog = requiredElement<HTMLDialogElement>("#settings");
 const settingsForm = requiredElement<HTMLFormElement>("#settings-form");
@@ -419,6 +420,7 @@ function setReady(value: boolean): void {
   ready = value;
   goButton.disabled = !value;
   testsButton.disabled = !value;
+  configButton.disabled = !value;
   reloadButton.disabled = !value;
   quitButton.disabled = !value;
   reconnectButton.disabled = !value && socket !== null && socket.readyState !== WebSocket.CLOSED;
@@ -1593,6 +1595,14 @@ testsButton.addEventListener("click", () => {
   urlInput.value = "/tests";
   shownUrl = urlInput.value;
   sendLine(`NAV ${activeId} /tests`);
+});
+configButton.addEventListener("click", () => {
+  if (configButton.disabled) return;
+  const page = currentPage();
+  if (page) resetScroll(page);
+  urlInput.value = "/config";
+  shownUrl = urlInput.value;
+  sendLine(`NAV ${activeId} /config`);
 });
 navForm.addEventListener("submit", (event) => {
   event.preventDefault();
