@@ -1,5 +1,6 @@
-/** Features a Level 1 client may offer. Anything else in the protocol is Level 2. */
-export const LEVEL2_FEATURES = [
+/** Optional features, in the order the server negotiates them. `docs/PROTOCOL.md` section 6.3. */
+export const PROTOCOL_FEATURES = [
+  "scroll",
   "multipage",
   "newpage",
   "search",
@@ -9,6 +10,9 @@ export const LEVEL2_FEATURES = [
   "auth",
   "resume",
 ] as const;
+
+/** Features a Level 1 client may offer. Anything else in the protocol is Level 2. */
+export const LEVEL2_FEATURES = PROTOCOL_FEATURES.filter((feature) => feature !== "scroll");
 
 const LEVEL1_PREF_KEYS = ["format", "colors", "quality", "dither", "scale"] as const;
 

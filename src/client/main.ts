@@ -1,5 +1,6 @@
 import { InboundAssembler } from "../protocol/assemble";
 import type { Area, InboundEvent, ServerMessage } from "../protocol/messages";
+import { PROTOCOL_VERSION } from "../protocol/version";
 
 const DISPLAY_SCALE = 1;
 let viewWidth = 1024;
@@ -44,6 +45,7 @@ const reloadButton = requiredElement<HTMLButtonElement>("#reload");
 const goButton = requiredElement<HTMLButtonElement>("#go");
 const testsButton = requiredElement<HTMLButtonElement>("#tests");
 const configButton = requiredElement<HTMLButtonElement>("#config");
+const aboutButton = requiredElement<HTMLButtonElement>("#about");
 const probeButton = requiredElement<HTMLButtonElement>("#probe");
 const settingsDialog = requiredElement<HTMLDialogElement>("#settings");
 const settingsForm = requiredElement<HTMLFormElement>("#settings-form");
@@ -421,6 +423,7 @@ function setReady(value: boolean): void {
   goButton.disabled = !value;
   testsButton.disabled = !value;
   configButton.disabled = !value;
+  aboutButton.disabled = !value;
   reloadButton.disabled = !value;
   quitButton.disabled = !value;
   reconnectButton.disabled = !value && socket !== null && socket.readyState !== WebSocket.CLOSED;
@@ -1469,8 +1472,8 @@ function connect(): void {
     if (socket !== next) return;
     recordNetwork("note", "connected");
     const hello = resumeToken
-      ? `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText} ${resumeToken}`
-      : `HELLO 1 ${viewWidth} ${viewHeight} ${viewScaleText}`;
+      ? `HELLO ${PROTOCOL_VERSION} ${viewWidth} ${viewHeight} ${viewScaleText} ${resumeToken}`
+      : `HELLO ${PROTOCOL_VERSION} ${viewWidth} ${viewHeight} ${viewScaleText}`;
     sendLine(hello);
     sendLine(`FEATURES ${offeredFeatures()}`);
     sendLine(`FORMATS ${FORMATS.join(" ")}`);
@@ -1603,6 +1606,14 @@ configButton.addEventListener("click", () => {
   urlInput.value = "/config";
   shownUrl = urlInput.value;
   sendLine(`NAV ${activeId} /config`);
+});
+aboutButton.addEventListener("click", () => {
+  if (aboutButton.disabled) return;
+  const page = currentPage();
+  if (page) resetScroll(page);
+  urlInput.value = "/about";
+  shownUrl = urlInput.value;
+  sendLine(`NAV ${activeId} /about`);
 });
 navForm.addEventListener("submit", (event) => {
   event.preventDefault();

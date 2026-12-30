@@ -234,6 +234,13 @@ export class BrowserPool {
     return this.browser?.isConnected() ?? false;
   }
 
+  /** User agent string configured on every session context. */
+  userAgent(): string {
+    const browser = this.browser;
+    if (!browser) return "unavailable";
+    return chromeUserAgent(browser.version());
+  }
+
   async open(
     width: number,
     height: number,
@@ -367,6 +374,22 @@ export class RemoteSession {
 
   setWatch(enabled: boolean): void {
     this.watchChanges = enabled;
+  }
+
+  /** Mark this context so a later request to the PRP origin can find the session. */
+  async tagSession(id: string, origin: string, cookieName: string): Promise<void> {
+    const context = this.context;
+    if (!context || this.closed) return;
+    await context.addCookies([
+      {
+        name: cookieName,
+        value: id,
+        url: `${origin}/`,
+        httpOnly: true,
+        secure: origin.startsWith("https:"),
+        sameSite: "Lax",
+      },
+    ]);
   }
 
   async ensureWatch(): Promise<void> {

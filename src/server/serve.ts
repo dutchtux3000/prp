@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { authResponse } from "./auth";
 import { CONFIG_FILENAME, type ServerConfig } from "./config";
+import { aboutResponse } from "./about-page";
 import { configResponse } from "./config-page";
 import { searchPrefix } from "./location";
 import { BrowserPool } from "./browser";
@@ -208,6 +209,15 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
       const file = fileResponse(url, req);
       if (file) return file;
       if (url.pathname === "/config") return configResponse(req, configPath, runningConfig);
+      if (url.pathname === "/about") {
+        return aboutResponse(req, pool.userAgent(), (id) => {
+          for (const session of sessions) {
+            const facts = session.about();
+            if (facts?.id === id) return facts;
+          }
+          return null;
+        });
+      }
       if (req.method !== "GET" && req.method !== "HEAD") {
         return new Response("method not allowed", { status: 405 });
       }

@@ -26,6 +26,7 @@ import {
   formatUpload,
 } from "../protocol/format";
 import type { ClientMessage } from "../protocol/messages";
+import { PROTOCOL_VERSION } from "../protocol/version";
 import type { Download, FileChooser, Page } from "playwright";
 import { BrowserPool, isKnownKey, type Capture, type RemoteSession, type SessionHooks } from "./browser";
 import { basicHeader } from "./auth";
@@ -46,6 +47,7 @@ import {
 } from "./codec";
 import { captureTestArticle, TEST_IMAGE_HEIGHT, TEST_IMAGE_WIDTH } from "./test-shot";
 import { resolveNavigation } from "./location";
+import { SESSION_COOKIE } from "./about-page";
 import { prefsForSession } from "./levels";
 import { cropRgba, decodePng, dirtyRect } from "./png";
 
@@ -157,6 +159,12 @@ export class PrpSession {
     private readonly onClosed: () => void,
   ) {}
 
+  /** Negotiated features for a live session. `/about` reads this for the browser that carries the session cookie. */
+  about(): { id: string; features: readonly string[] } | null {
+    if (this.closed || this.phase !== "live" || this.sessionId.length === 0) return null;
+    return { id: this.sessionId, features: [...this.featureList] };
+  }
+
   start(): void {
     console.info("prp connection open");
     this.timer = setTimeout(() => {
@@ -234,7 +242,7 @@ export class PrpSession {
         return;
       }
       this.resumeId = message.sessionId ?? null;
-      if (message.version !== 1) {
+      if (message.version !== PROTOCOL_VERSION) {
         this.failHandshake("unsupported version");
         return;
       }
@@ -363,6 +371,15 @@ export class PrpSession {
     this.enqueue(() => this.openBrowser());
   }
 
+  private async tagBrowser(): Promise<void> {
+    if (!this.remote || !this.sessionId) return;
+    try {
+      await this.remote.tagSession(this.sessionId, this.origin, SESSION_COOKIE);
+    } catch (error) {
+      console.error("prp session cookie failed", error instanceof Error ? error.message : "error");
+    }
+  }
+
   private browserHooks(): SessionHooks {
     return {
       onDownload: (pageId, download) => this.onDownload(pageId, download),
@@ -400,6 +417,7 @@ export class PrpSession {
       return;
     }
     this.remote = remote;
+    await this.tagBrowser();
     this.pages.set(0, { id: 0, width: this.width, height: this.height, textFocus: false });
     if (this.resume && this.sessionId) {
       this.registry.remember(this.sessionId, this.origin, remote, (reason) => this.releaseHeld(reason));
@@ -444,6 +462,7 @@ export class PrpSession {
       return { action: "hold", release: (reason) => this.releaseHeld(reason) };
     });
     if (adopted) {
+      await this.tagBrowser();
       if (this.updateInterval !== null && this.remote && !this.closed) {
         await this.remote.ensureWatch().catch((error: unknown) => {
           console.error("prp watch failed", error instanceof Error ? error.message : "error");

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP About</title>
+    <style>
+      html, body { margin: 0; background: #fff; color: #111; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      body { font: 14px sans-serif; }
+      #bar { height: 28px; line-height: 28px; padding: 0 8px; background: #1a4a8a; color: #fff; }
+      main { padding: 12px; max-width: 48rem; }
+      dl {
+        display: grid;
+        grid-template-columns: 8.5rem 1fr;
+        margin: 0;
+        border: 1px solid #ccc;
+      }
+      dt, dd { margin: 0; padding: 6px 8px; border-bottom: 1px solid #ccc; }
+      dt { background: #f3f3f3; }
+      dd { overflow-wrap: anywhere; }
+      dt:last-of-type, dd:last-of-type { border-bottom: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="bar">PRP About</div>
+    <main>
+      <dl id="about">
+        <dt>Bun</dt>
+        <dd id="bun">{{ bun }}</dd>
+        <dt>Flashwright</dt>
+        <dd id="flashwright">{{ flashwright }}</dd>
+        <dt>User agent</dt>
+        <dd id="user-agent">{{ userAgent }}</dd>
+        <dt>Session</dt>
+        <dd id="session">{{ session }}</dd>
+        <dt>Protocol</dt>
+        <dd id="protocol">{{ protocol }}</dd>
+        <dt>Used</dt>
+        <dd id="features-used">{{ used }}</dd>
+        <dt>Not used</dt>
+        <dd id="features-unused">{{ unused }}</dd>
+      </dl>
+    </main>
+  </body>
+</html>
