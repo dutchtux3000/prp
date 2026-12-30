@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>ready 40 40</title>
+    <style>
+      html, body { margin: 0; background: #fff; color: #111; }
+      html { scrollbar-width: none; }
+      html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
+      /* Pointer drag, not the HTML5 drag-and-drop API. DOWN, MOUSE, and UP are mouse events. */
+      #zone {
+        position: absolute;
+        left: 160px;
+        top: 48px;
+        width: 120px;
+        height: 120px;
+        background: #c5d9ff;
+      }
+      #piece {
+        position: absolute;
+        width: 48px;
+        height: 48px;
+        background: #ff0000;
+        user-select: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="zone"></div>
+    <div id="piece" style="left: 40px; top: 40px"></div>
+    <script>
+      const piece = document.querySelector("#piece");
+      const zone = document.querySelector("#zone");
+      let dragging = false;
+      let offsetX = 0;
+      let offsetY = 0;
+      const path = [];
+
+      function position() {
+        return {
+          x: Number.parseInt(piece.style.left, 10),
+          y: Number.parseInt(piece.style.top, 10),
+        };
+      }
+
+      function place(x, y) {
+        piece.style.left = x + "px";
+        piece.style.top = y + "px";
+      }
+
+      function publish(state) {
+        const pos = position();
+        if (state === "ready") {
+          document.title = "ready " + pos.x + " " + pos.y;
+          return;
+        }
+        const trail = path.map((point) => point.x + " " + point.y).join(" ");
+        document.title = "dragged " + trail + " " + state + " " + pos.x + " " + pos.y;
+      }
+
+      piece.addEventListener("mousedown", (event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        const rect = piece.getBoundingClientRect();
+        dragging = true;
+        offsetX = event.clientX - rect.left;
+        offsetY = event.clientY - rect.top;
+        path.length = 0;
+      });
+
+      document.addEventListener("mousemove", (event) => {
+        if (!dragging || (event.buttons & 1) === 0) return;
+        const x = Math.round(event.clientX - offsetX);
+        const y = Math.round(event.clientY - offsetY);
+        place(x, y);
+        const last = path[path.length - 1];
+        if (!last || last.x !== x || last.y !== y) path.push({ x, y });
+      });
+
+      document.addEventListener("mouseup", (event) => {
+        if (!dragging || event.button !== 0) return;
+        dragging = false;
+        const x = Math.round(event.clientX - offsetX);
+        const y = Math.round(event.clientY - offsetY);
+        place(x, y);
+        const rect = zone.getBoundingClientRect();
+        const inside =
+          event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom;
+        publish(inside ? "dropped" : "missed");
+      });
+
+      publish("ready");
+    </script>
+  </body>
+</html>

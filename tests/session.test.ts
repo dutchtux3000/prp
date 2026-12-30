@@ -112,6 +112,7 @@ test("serves the shell, fixture, and health", async () => {
   expect(testsHtml).toContain('href="/tests/auth"');
   expect(testsHtml).toContain('href="/tests/forms"');
   expect(testsHtml).toContain('href="/tests/pointer"');
+  expect(testsHtml).toContain('href="/tests/drag"');
   expect(testsHtml).toContain('href="/tests/article"');
   const article = await fetch(`${server.origin}/tests/article`);
   const articleHtml = await article.text();

@@ -23,6 +23,7 @@ import fixtureHtml from "./pages/fixture.html" with { type: "text" };
 import settleHtml from "./pages/settle.html" with { type: "text" };
 import formsHtml from "./pages/forms.html" with { type: "text" };
 import pointerHtml from "./pages/pointer.html" with { type: "text" };
+import dragHtml from "./pages/drag.html" with { type: "text" };
 import testsHtml from "./pages/index.html" with { type: "text" };
 import popupChildHtml from "./pages/popup-child.html" with { type: "text" };
 import popupHtml from "./pages/popup.html" with { type: "text" };
@@ -88,6 +89,7 @@ const pages: Record<string, string> = {
   "/tests/fixture": htmlText(fixtureHtml),
   "/tests/forms": htmlText(formsHtml),
   "/tests/pointer": htmlText(pointerHtml),
+  "/tests/drag": htmlText(dragHtml),
   "/tests/search": htmlText(searchHtml),
   "/tests/settle": htmlText(settleHtml),
   "/tests/updates": htmlText(updatesHtml),
