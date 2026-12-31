@@ -38,6 +38,7 @@ header {
 }
 
 #settings,
+#site-dialog,
 #auth {
   color: #f3f3f3;
   background: #1c1c1c;
@@ -48,11 +49,13 @@ header {
 }
 
 #settings::backdrop,
+#site-dialog::backdrop,
 #auth::backdrop {
   background: rgb(0 0 0 / 0.55);
 }
 
 #settings h2,
+#site-dialog h2,
 #auth h2 {
   margin: 0 0 12px;
   font-size: 1.1rem;
@@ -83,6 +86,7 @@ header {
 
 #settings input,
 #settings select,
+#site-dialog input,
 #auth input {
   width: 100%;
   box-sizing: border-box;
@@ -100,10 +104,26 @@ header {
 }
 
 #settings .actions,
+#site-dialog .actions,
 #auth .actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+#site-title,
+#site-message {
+  overflow-wrap: anywhere;
+}
+
+#site-message {
+  white-space: pre-wrap;
+  max-height: 45vh;
+  overflow: auto;
+}
+
+#site-value {
+  margin-bottom: 12px;
 }
 
 #auth-realm {

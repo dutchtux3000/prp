@@ -1,6 +1,16 @@
 import { changeSelection, readSelection } from "./selection";
 import { dirname, join } from "node:path";
-import type { Browser, BrowserContext, BrowserType, CDPSession, Download, FileChooser, Page, Route } from "playwright";
+import type {
+  Browser,
+  BrowserContext,
+  BrowserType,
+  CDPSession,
+  Dialog,
+  Download,
+  FileChooser,
+  Page,
+  Route,
+} from "playwright";
 import { basicRealm } from "./auth";
 import { pickerScript } from "./pickers";
 import { findRendered } from "./search";
@@ -318,6 +328,7 @@ export class BrowserPool {
 export type SessionHooks = {
   onDownload: (pageId: number, download: Download) => void;
   onFileChooser: (pageId: number, chooser: FileChooser) => void;
+  onDialog: (pageId: number, dialog: Dialog) => Promise<void>;
   onBasicChallenge: (pageId: number, origin: string, realm: string) => Promise<string | null>;
   onForeignPage: (page: Page, openerId: number | null) => void;
   onBrowserClosed: (pageId: number) => void;
@@ -347,7 +358,7 @@ export class RemoteSession {
   // before its promise resolves, and a late event must not be adopted twice.
   private readonly owned = new WeakSet<Page>();
   private readonly credentials = new Map<string, string>();
-  private authWaits = 0;
+  private interactionWaits = 0;
   private routeActive = 0;
   private routeWaiters: Array<() => void> = [];
   private watching = false;
@@ -561,7 +572,10 @@ export class RemoteSession {
       const slot = this.slots.get(id);
       if (!slot || slot.page.isClosed() || this.closed) return;
       if ((this.navCounts.get(id) ?? 0) > seen) {
-        await this.raceSignal(signal, slot.page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {}));
+        await this.raceSignal(
+          signal,
+          slot.page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {}),
+        );
         if (signal?.aborted) throw new NavigationStopped();
         return;
       }
@@ -665,7 +679,10 @@ export class RemoteSession {
     if (!page || page.isClosed()) return;
     const signal = this.loads.get(id)?.signal;
     if (signal?.aborted) throw new NavigationStopped();
-    await this.raceSignal(signal, page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {}));
+    await this.raceSignal(
+      signal,
+      page.waitForLoadState("load", { timeout: 3_000 }).catch(() => {}),
+    );
     if (signal?.aborted) throw new NavigationStopped();
   }
 
@@ -689,7 +706,10 @@ export class RemoteSession {
       if (!loaded && !page.isClosed()) {
         const pending = await page.evaluate(() => document.readyState !== "complete").catch(() => false);
         if (pending) {
-          await this.raceSignal(signal, page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {}));
+          await this.raceSignal(
+            signal,
+            page.waitForLoadState("load", { timeout: NAV_TIMEOUT_MS }).catch(() => {}),
+          );
           if (signal?.aborted) throw new NavigationStopped();
           loaded = await page.evaluate(() => document.readyState === "complete").catch(() => false);
         }
@@ -909,13 +929,13 @@ export class RemoteSession {
         const pageId = this.idOf(page);
         if (realm == null || pageId === null) return proceed();
 
-        this.authWaits++;
+        this.interactionWaits++;
         this.clearNavTimer();
         let header: string | null;
         try {
           header = await this.hooks.onBasicChallenge(pageId, origin, realm);
         } finally {
-          this.authWaits--;
+          this.interactionWaits--;
           this.armNavTimer();
         }
         if (!header || this.closed || !this.authenticate) return proceed();
@@ -1157,7 +1177,18 @@ export class RemoteSession {
       this.navCounts.set(id, (this.navCounts.get(id) ?? 0) + 1);
     });
     page.on("dialog", (dialog) => {
-      void dialog.dismiss();
+      this.interactionWaits++;
+      this.clearNavTimer();
+      void this.hooks
+        .onDialog(id, dialog)
+        .catch(() => {
+          // The page can disappear while the user is answering.
+          return dialog.dismiss().catch(() => {});
+        })
+        .finally(() => {
+          this.interactionWaits--;
+          this.armNavTimer();
+        });
     });
     page.on("download", (download) => {
       try {
@@ -1186,7 +1217,7 @@ export class RemoteSession {
   }
 
   private armNavTimer(): void {
-    if (!this.navReject || this.navTimer !== null || this.authWaits > 0) return;
+    if (!this.navReject || this.navTimer !== null || this.interactionWaits > 0) return;
     const generation = this.navGeneration;
     this.navTimer = setTimeout(() => {
       if (generation !== this.navGeneration) return;
@@ -1204,7 +1235,7 @@ export class RemoteSession {
   }
 
   // Playwright's own timeout stays off (timeout 0) so only this timer runs.
-  // Pause it while any Basic challenge is waiting. A stop ends the race and
+  // Pause it while a Basic challenge or dialog is pending. A stop ends the race and
   // then waits briefly for Chromium so the snapshot is not taken mid-commit.
   private async withNavTimeout(pageId: number, work: () => Promise<unknown>): Promise<void> {
     const signal = this.loads.get(pageId)?.signal;

@@ -111,6 +111,7 @@ Features are short tokens. Both sides advertise support; only the intersection i
 
 - History (`BACK`, `FORWARD`, `RELOAD`, `HISTORY`)
 - Stop (`STOP`)
+- JavaScript dialogs (`DIALOG`, `DIALOGDEFAULT`, `DIALOGREPLY`, `DIALOGEND`)
 - Refresh (`REFRESH`)
 - Ping (`PING` / `PONG`)
 - Shutdown (`SHUTDOWN`, `QUIT`)
@@ -192,6 +193,7 @@ The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `mu
 | Back, and forward through history | `BACK`, `FORWARD` |
 | Reload the document | `RELOAD` |
 | Stop the page from loading | `STOP` |
+| Answer JavaScript alerts, confirmations and prompts | `DIALOG`, `DIALOGDEFAULT`, `DIALOGREPLY`, `DIALOGEND` |
 | Take a new picture of the loaded page | `REFRESH` |
 | Click a point in the picture | `CLICK page_id x y` |
 | Move up or down by one viewport | `SCROLL` |
@@ -387,6 +389,49 @@ FOCUS page_id none
 
 - Clients SHOULD send `TYPE` and `KEY` only when the latest `FOCUS` for that page is not `none`.
 - The server ignores keyboard input when focus is `none`.
+
+#### 10.1. JavaScript dialogs
+
+Level 1 and Level 2 clients MUST handle JavaScript dialogs. No feature or preference is required. The server sends these lines even when updates are off.
+
+Server → Client
+
+```
+DIALOG page_id dialog_id type origin [message]
+DIALOGDEFAULT page_id dialog_id [default_value]
+DIALOGEND page_id dialog_id
+```
+
+Client → Server
+
+```
+DIALOGREPLY page_id dialog_id action [value]
+```
+
+- Each `dialog_id` is a non-negative integer unique on this connection. At most one dialog is pending per page. Clients can queue dialogs from different pages and present them in arrival order.
+- `origin` is the top-level page origin, including a non-default port when present, or `null` for an opaque origin. Display it separately from the site's message. Treat the message and default as plain text.
+- For `prompt` only, the next WebSocket message MUST be a `DIALOGDEFAULT` line with matching ids, even for an empty default. Wait for that line before showing the prompt.
+- Each of `message`, `default_value` and `value` takes the rest of its line after one separator space. An absent field means the empty string. Preserve all further spaces. Encode backslash as `\\`, carriage return as `\r` and line feed as `\n`. Decode escapes once, left to right. Other escapes and a final unpaired backslash are invalid. Quotes have no special meaning.
+- Reply once with the same page and dialog ids. Only `ok` for a prompt may carry a value. The client should map Escape to acknowledgement for an alert and cancellation for a confirmation or prompt.
+
+| Type | `ok` | `cancel` |
+|---|---|---|
+| `alert` | Acknowledge | Acknowledge |
+| `confirm` | Return `true` | Return `false` |
+| `prompt` | Return the supplied string, including the empty string if omitted | Return `null` |
+
+A prompt with a two-line message and an edited answer
+
+```
+S DIALOG 0 7 prompt https://example.org Welcome\nWhat is your name?
+S DIALOGDEFAULT 0 7 Ada Lovelace
+C DIALOGREPLY 0 7 ok Jane Doe
+```
+
+- The page script waits for the answer. The server MUST process the reply immediately, even during navigation or input, and suspend the navigation timer while waiting. After the script continues, the pending command's snapshot reports the result. For a dialog opened while idle the server sends a snapshot after the answer, even with updates off.
+- When `STOP` interrupts a load or the page closes, the server dismisses its pending dialog and sends `DIALOGEND`. Drop that dialog without replying. A normal reply needs no `DIALOGEND`. On disconnect both sides discard all pending dialogs, including before resume. The server dismisses dialogs that open while disconnected.
+- A malformed reply gives `ERROR invalid DIALOGREPLY`. An unknown page gives `ERROR unknown page`. A stale or mismatched dialog id on a known page gives `ERROR unknown dialog`. Errors leave the current dialog pending.
+- This exchange excludes `beforeunload` and HTTP authentication.
 
 ### 11. Images and Maps
 
@@ -703,7 +748,7 @@ These values describe the reference implementation. Other servers can have diffe
 | Selected text per retrieval | 1 MiB by default, configurable in bytes with `PRP_SELECTION_LIMIT`. |
 | Incoming WebSocket payload | 1 MiB at the server. This limit does not bound image sizes received by the client. |
 | Incoming control line | 65,536 UTF-16 code units after UTF-8 decoding, including the line ending. The wire encoding is UTF-8. |
-| Document navigation | 15-second navigation timer, suspended during a pending Basic challenge. `STOP` ends that timer and the settling delay for that page. With updates off, allow an additional settling delay after document load (default 2 seconds). |
+| Document navigation | 15-second navigation timer, suspended during a pending Basic challenge or JavaScript dialog. `STOP` ends that timer and the settling delay for that page. With updates off, allow an additional settling delay after document load (default 2 seconds). |
 | Resume | Retained for 60 seconds after an eligible disconnect. See section 6.5. |
 | Formats | `png`, `jpeg`, `gif` in server preference order. Omitting `FORMATS` offers only `png`. Default JPEG quality is 75. |
 | Updates | Off by default. `on` allows up to 4 per second per page. Explicit rates are 1–30. |
@@ -737,7 +782,7 @@ Use complete WebSocket messages, reassembling transport fragments if the library
 1. For a text message, apply section 3 and split only the fixed fields. Preserve the remaining text, including spaces, for fields such as titles, queries and realms. `TITLE 0` clears the title. A bare `FEATURES` means no negotiated features.
 2. On `FRAME`, `TEST` or a positive-length `TEXT`, save the header. The very next message must be binary with exactly the declared byte count. Check dimensions, lengths and local memory limits before allocating. Verify decoded dimensions against the header. A `TEST` image never replaces a page.
 3. On `MAP`, collect exactly the indicated number of `AREA` lines for that page, then replace its previous map. Zero clears it immediately. Level 1 can discard those lines. Apply the same counting rule to `PAGES` and `PAGE`. A standalone `PAGE` adds a page.
-4. Keep processing incoming messages while a command is pending. In particular, answer `AUTHREQ` before waiting for navigation to finish, and send `STOP` to end a load that is still running. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
+4. Keep processing incoming messages while a command is pending. In particular, answer `DIALOG` and `AUTHREQ` before waiting for navigation to finish, and send `STOP` to end a load that is still running. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
 
 If a binary payload is missing, unexpected or the wrong length, discard the pending data. For an invalid image, out-of-bounds patch or interrupted batch, a safe recovery is to close and reconnect, using resume if available. Discard stale asynchronous decode results from the old connection. A `REFRESH` without `full`, when `partial` is negotiated, can omit the image. `REFRESH page_id full` replaces the page picture with a full viewport frame.
 
@@ -985,6 +1030,7 @@ Use this checklist for interoperability testing. Record the server version, offe
 - [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta and that the following `SIZE` reports `scroll_y` 160. Return to the top with `SCROLL 0 0 0`.
 - [ ] Open a document that scrolls itself, such as a fragment link. Show the position from `SIZE`. Do not send `SCROLL` until the user moves.
 - [ ] Send `VIEW 0 640 480 1` and verify the full frame dimensions. Navigate to `/tests`, then exercise `BACK 0`, `FORWARD 0`, `RELOAD 0` and `REFRESH 0`. Check the URL and history flags.
+- [ ] At both levels, exercise `/tests/dialogs`. Check alert acknowledgement, both confirmation answers and the difference between an empty prompt answer and cancellation.
 - [ ] While a document is loading, send `STOP` with that page id. The server stops the load and answers with a snapshot whose `STATUS` has loading 0. It does not send `navigation failed`. `STOP` needs no feature flag.
 - [ ] For each negotiated format, decode its `TEST` response without changing the displayed page. An omitted size is 640×480. Check download handling with the first transfer in section 26.4.
 - [ ] Simulate a truncated image and an unexpected binary message. Verify safe recovery. Exercise section 26.5, answer an incoming `PING` and end a live session with `QUIT`.

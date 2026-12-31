@@ -64,6 +64,7 @@ export type ClientMessage =
   | { kind: "prev"; pageId: number }
   | { kind: "clear"; pageId: number }
   | { kind: "refresh"; pageId: number; full: boolean }
+  | { kind: "dialogreply"; pageId: number; dialogId: number; action: "ok" | "cancel"; value: string }
   | { kind: "auth"; pageId: number; scheme: string; value: string }
   | { kind: "test"; format: string; width?: number; height?: number }
   | { kind: "ping" }
@@ -139,6 +140,16 @@ export type ServerMessage =
       url: string;
     }
   | { kind: "upload"; pageId: number; id: string; url: string }
+  | {
+      kind: "dialog";
+      pageId: number;
+      dialogId: number;
+      dialogType: "alert" | "confirm" | "prompt";
+      origin: string;
+      message: string;
+    }
+  | { kind: "dialogdefault"; pageId: number; dialogId: number; value: string }
+  | { kind: "dialogend"; pageId: number; dialogId: number }
   | { kind: "authreq"; pageId: number; scheme: string; realm: string }
   | { kind: "ping" }
   | { kind: "pong" }

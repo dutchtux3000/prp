@@ -1,9 +1,12 @@
-import { parseDecimal, readWireLine } from "../protocol/line";
+import { MAX_CLIENT_LINE, parseDecimal, readWireLine } from "../protocol/line";
 import { parseClientLine } from "../protocol/parse";
 import {
   formatArea,
   formatAuthReq,
   formatChanged,
+  formatDialog,
+  formatDialogDefault,
+  formatDialogEnd,
   formatDownload,
   formatError,
   formatFeatures,
@@ -29,7 +32,7 @@ import {
 } from "../protocol/format";
 import type { ClientMessage } from "../protocol/messages";
 import { PROTOCOL_VERSION } from "../protocol/version";
-import type { Download, FileChooser, Page } from "playwright";
+import type { Dialog, Download, FileChooser, Page } from "playwright";
 import {
   BrowserPool,
   isKnownKey,
@@ -63,7 +66,6 @@ import { cropRgba, decodePng, dirtyRect } from "./png";
 export { resolveNavigation };
 
 const KNOWN_PREFS = new Set(["format", "colors", "quality", "dither", "scale", "updates", "newpage", "darkmode"]);
-const MAX_LINE = 65_536;
 const MAX_PAGES = 8;
 
 /** `on` is 4 updates per second. A number from 1 to 30 is that many per second. */
@@ -125,6 +127,15 @@ export class PrpSession {
   private resume = false;
   private darkMode = false;
   private featureList: string[] = [];
+  private nextDialogId = 1;
+  private readonly dialogs = new Map<
+    number,
+    {
+      id: number;
+      prompt: boolean;
+      resolve: (value: string | null) => void;
+    }
+  >();
   private readonly authChallenges = new Map<
     string,
     {
@@ -191,7 +202,7 @@ export class PrpSession {
       this.send(formatError("unexpected binary"));
       return;
     }
-    if (message.length > MAX_LINE) {
+    if (message.length > MAX_CLIENT_LINE) {
       this.send(formatError("control line is too long"));
       return;
     }
@@ -239,8 +250,8 @@ export class PrpSession {
       this.dispatchHandshake(message);
       return;
     }
-    // AUTH must unblock the document route even while navigation owns the queue.
-    if (message.kind === "auth" && this.phase === "live") {
+    // Both answers must unblock Chromium even while navigation owns the queue.
+    if ((message.kind === "auth" || message.kind === "dialogreply") && this.phase === "live") {
       void this.dispatchLive(message);
       return;
     }
@@ -259,12 +270,7 @@ export class PrpSession {
   }
 
   private loadStamp(message: ClientMessage): { pageId: number; epoch: number } | null {
-    if (
-      message.kind !== "nav" &&
-      message.kind !== "back" &&
-      message.kind !== "forward" &&
-      message.kind !== "reload"
-    ) {
+    if (message.kind !== "nav" && message.kind !== "back" && message.kind !== "forward" && message.kind !== "reload") {
       return null;
     }
     return { pageId: message.pageId, epoch: this.loadEpoch.get(message.pageId) ?? 0 };
@@ -280,6 +286,7 @@ export class PrpSession {
     // stop once more after that route continues.
     this.cancelAuth(pageId);
     const remote = this.remote;
+    if (remote?.hasLoad(pageId)) this.cancelDialog(pageId);
     remote?.stopLoading(pageId);
     queueMicrotask(() => {
       if (this.closed || this.remote !== remote || !remote || !remote.hasLoad(pageId)) return;
@@ -442,11 +449,13 @@ export class PrpSession {
     return {
       onDownload: (pageId, download) => this.onDownload(pageId, download),
       onFileChooser: (pageId, chooser) => this.onFileChooser(pageId, chooser),
+      onDialog: (pageId, dialog) => this.requestDialog(pageId, dialog),
       onBasicChallenge: (pageId, origin, realm) => this.requestBasic(pageId, origin, realm),
       onForeignPage: (page, openerId) => {
         this.enqueue(() => this.receiveForeign(page, openerId));
       },
       onBrowserClosed: (pageId) => {
+        this.cancelDialog(pageId);
         this.enqueue(() => this.noteBrowserClosed(pageId));
       },
       onPageChanged: (pageId) => this.notePageChanged(pageId),
@@ -667,6 +676,18 @@ export class PrpSession {
       this.send(formatError("unknown page"));
       return;
     }
+    if (message.kind === "dialogreply") {
+      const pending = this.dialogs.get(message.pageId);
+      if (!pending || pending.id !== message.dialogId) {
+        this.send(formatError("unknown dialog"));
+      } else if (!pending.prompt && message.value) {
+        this.send(formatError("invalid DIALOGREPLY"));
+      } else {
+        this.dialogs.delete(message.pageId);
+        pending.resolve(message.action === "ok" ? message.value : null);
+      }
+      return;
+    }
     if (message.kind === "auth") {
       this.answerAuth(message.pageId, message.scheme, message.value);
       return;
@@ -856,6 +877,7 @@ export class PrpSession {
     this.sentViews.delete(pageId);
     this.uploads.revokePage(this, pageId);
     this.cancelAuth(pageId);
+    this.cancelDialog(pageId);
     await this.remote.closePage(pageId);
     console.info(`prp page close ${pageId}`);
     this.sendPageList();
@@ -1096,11 +1118,7 @@ export class PrpSession {
       snap = await remote.capture(pageId, this.featureList.includes("selection"));
       if (this.closed || !this.pages.has(pageId)) return;
       const rendered = this.partial || this.updates ? this.renderPicture(snap.png) : null;
-      if (
-        spontaneous &&
-        this.sentViews.get(pageId) === this.viewKey(snap) &&
-        this.pictureUnchanged(pageId, rendered)
-      ) {
+      if (spontaneous && this.sentViews.get(pageId) === this.viewKey(snap) && this.pictureUnchanged(pageId, rendered)) {
         return;
       }
       if (spontaneous) {
@@ -1121,14 +1139,7 @@ export class PrpSession {
     this.send(formatHistory(pageId, snap.canBack, snap.canForward));
     if (this.scroll) {
       this.send(
-        formatSize(
-          pageId,
-          snap.contentWidth,
-          snap.contentHeight,
-          snap.scrollable ? 1 : 0,
-          snap.scrollX,
-          snap.scrollY,
-        ),
+        formatSize(pageId, snap.contentWidth, snap.contentHeight, snap.scrollable ? 1 : 0, snap.scrollX, snap.scrollY),
       );
     }
     if (frame) this.outbound.pair(frame.header, frame.bytes);
@@ -1355,7 +1366,7 @@ export class PrpSession {
 
   private detachPending(): void {
     this.closed = true;
-    this.cancelAuth();
+    this.cancelInteractions();
     this.stopTimers();
     this.baselines.clear();
     this.finds.clear();
@@ -1374,7 +1385,7 @@ export class PrpSession {
     const remote = this.remote;
     this.suppressPark = true;
     this.closed = true;
-    this.cancelAuth();
+    this.cancelInteractions();
     this.stopTimers();
     this.onClosed();
     this.downloads.revokeOwner(this);
@@ -1402,7 +1413,7 @@ export class PrpSession {
     this.send(formatShutdown(reason));
     this.closed = true;
     this.registered = false;
-    this.cancelAuth();
+    this.cancelInteractions();
     this.stopTimers();
     this.onClosed();
     this.downloads.revokeOwner(this);
@@ -1431,7 +1442,7 @@ export class PrpSession {
     this.dropBrowser = true;
     this.suppressPark = true;
     this.closed = true;
-    this.cancelAuth();
+    this.cancelInteractions();
     this.stopTimers();
     this.baselines.clear();
     this.finds.clear();
@@ -1454,6 +1465,47 @@ export class PrpSession {
     this.pages.clear();
     if (remote) this.remoteClose = uploadsClosed.then(() => remote.close()).catch(() => {});
     else void uploadsClosed.catch(() => {});
+  }
+
+  private async requestDialog(pageId: number, dialog: Dialog): Promise<void> {
+    const type = dialog.type();
+    const remote = this.remote;
+    if (
+      this.closed ||
+      !remote ||
+      !this.pages.has(pageId) ||
+      this.dialogs.has(pageId) ||
+      (type !== "alert" && type !== "confirm" && type !== "prompt")
+    ) {
+      return dialog.dismiss();
+    }
+    const duringLoad = remote.hasLoad(pageId);
+    const id = this.nextDialogId++;
+    const origin = new URL(remote.url(pageId)).origin;
+    const value = await new Promise<string | null>((resolve) => {
+      this.dialogs.set(pageId, { id, prompt: type === "prompt", resolve });
+      this.send(formatDialog(pageId, id, type, origin, dialog.message()));
+      if (type === "prompt") this.send(formatDialogDefault(pageId, id, dialog.defaultValue()));
+    });
+    if (value === null) await dialog.dismiss();
+    else await dialog.accept(type === "prompt" ? value : undefined);
+    // A timer can open a dialog when no command is taking a snapshot.
+    if (!this.closed && !duringLoad && !remote.hasLoad(pageId)) {
+      this.enqueue(() => this.emitSnapshot(pageId));
+    }
+  }
+
+  private cancelInteractions(): void {
+    this.cancelAuth();
+    for (const id of this.dialogs.keys()) this.cancelDialog(id);
+  }
+
+  private cancelDialog(pageId: number): void {
+    const pending = this.dialogs.get(pageId);
+    if (!pending) return;
+    this.dialogs.delete(pageId);
+    if (!this.closed) this.send(formatDialogEnd(pageId, pending.id));
+    pending.resolve(null);
   }
 
   private requestBasic(pageId: number, origin: string, realm: string): Promise<string | null> {

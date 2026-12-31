@@ -15,6 +15,26 @@ function commandOf(line: string): { command: string; rest: string } {
   return { command: line.slice(0, space), rest: line.slice(space + 1) };
 }
 
+function dialogFields(rest: string) {
+  const page = commandOf(rest);
+  const dialog = commandOf(page.rest);
+  const pageId = parseUint(page.command);
+  const dialogId = parseUint(dialog.command);
+  if (pageId === null || dialogId === null) return null;
+  return { pageId, dialogId, tail: dialog.rest };
+}
+
+function parseDialogText(text: string): string | null {
+  let valid = true;
+  const result = text.replace(/\\([\s\S]|$)/g, (_, code) => {
+    if (code === "n") return "\n";
+    if (code === "r") return "\r";
+    if (code !== "\\") valid = false;
+    return code;
+  });
+  return valid ? result : null;
+}
+
 function pageIdOf(token: string): number | null {
   return parseUint(token);
 }
@@ -97,6 +117,18 @@ export function parseClientLine(line: string): ClientMessage {
       return parsePageOnly("clear", rest);
     case "REFRESH":
       return parseRefresh(rest);
+    case "DIALOGREPLY": {
+      const fields = dialogFields(rest);
+      if (fields) {
+        const { pageId, dialogId, tail } = fields;
+        const { command: action, rest: text } = commandOf(tail);
+        const value = parseDialogText(text);
+        if (value !== null && (action === "ok" || (action === "cancel" && tail === "cancel"))) {
+          return { kind: "dialogreply", pageId, dialogId, action, value };
+        }
+      }
+      return invalid(command, "invalid DIALOGREPLY");
+    }
     case "AUTH":
       return parseAuth(rest);
     case "TEST":
@@ -416,6 +448,31 @@ export function parseServerLine(line: string): ServerMessage {
       return parseDownload(rest);
     case "UPLOAD":
       return parseUpload(rest);
+    case "DIALOG":
+    case "DIALOGDEFAULT":
+    case "DIALOGEND": {
+      const fields = dialogFields(rest);
+      if (!fields) return invalidServer(command, "invalid " + command);
+      const { pageId, dialogId, tail } = fields;
+      if (command === "DIALOGEND" && !tail) return { kind: "dialogend", pageId, dialogId };
+      if (command === "DIALOGDEFAULT") {
+        const value = parseDialogText(tail);
+        if (value !== null) return { kind: "dialogdefault", pageId, dialogId, value };
+      }
+      if (command === "DIALOG") {
+        const { command: dialogType, rest: body } = commandOf(tail);
+        const { command: origin, rest: text } = commandOf(body);
+        const message = parseDialogText(text);
+        if (
+          origin &&
+          message !== null &&
+          (dialogType === "alert" || dialogType === "confirm" || dialogType === "prompt")
+        ) {
+          return { kind: "dialog", pageId, dialogId, dialogType, origin, message };
+        }
+      }
+      return invalidServer(command, "invalid " + command);
+    }
     case "AUTHREQ":
       return parseAuthReq(rest);
     case "PING":

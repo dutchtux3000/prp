@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>PRP Dialogs</title>
+  </head>
+  <body>
+    <button onclick="run('alert')">Alert</button>
+    <button onclick="run('confirm')">Confirm</button>
+    <button onclick="run('prompt')">Prompt</button>
+    <p id="result"></p>
+    <script>
+      function run(type) {
+        let result;
+        if (type === "alert") {
+          alert("Hello\nfrom PRP");
+          result = "acknowledged";
+        } else if (type === "confirm") {
+          result = confirm("Continue?");
+        } else if (type === "prompt") {
+          result = prompt("Your name?", "Ada Lovelace");
+        } else return;
+        document.title = document.getElementById("result").textContent = type + " " + JSON.stringify(result);
+      }
+      const params = new URLSearchParams(location.search);
+      if (params.has("later")) setTimeout(() => run(params.get("later")), 500);
+      for (const type of params.getAll("open")) run(type);
+    </script>
+  </body>
+</html>

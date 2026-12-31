@@ -21,6 +21,7 @@ import clientHtml from "../client/index.html" with { type: "text" };
 import anchorHtml from "./pages/anchor.html" with { type: "text" };
 import downloadPage from "./pages/download.html" with { type: "text" };
 import fixtureHtml from "./pages/fixture.html" with { type: "text" };
+import dialogsHtml from "./pages/dialogs.html" with { type: "text" };
 import settleHtml from "./pages/settle.html" with { type: "text" };
 import formsHtml from "./pages/forms.html" with { type: "text" };
 import pointerHtml from "./pages/pointer.html" with { type: "text" };
@@ -96,6 +97,7 @@ const pages: Record<string, string> = {
   "/tests/drag": htmlText(dragHtml),
   "/tests/pickers": htmlText(pickersHtml),
   "/tests/search": htmlText(searchHtml),
+  "/tests/dialogs": htmlText(dialogsHtml),
   "/tests/settle": htmlText(settleHtml),
   "/tests/updates": htmlText(updatesHtml),
   "/tests/upload": htmlText(uploadHtml),

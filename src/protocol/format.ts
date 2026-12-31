@@ -108,6 +108,32 @@ export function formatUpload(pageId: number, id: string, url: string): string {
   return line("UPLOAD", [pageId, id, url]);
 }
 
+function dialogText(value: string): string {
+  return value ? " " + value.replaceAll("\\", "\\\\").replaceAll("\r", "\\r").replaceAll("\n", "\\n") : "";
+}
+
+export function formatDialog(
+  pageId: number,
+  dialogId: number,
+  type: "alert" | "confirm" | "prompt",
+  origin: string,
+  message: string,
+): string {
+  return line("DIALOG", [pageId, dialogId, type, origin + dialogText(message)]);
+}
+
+export function formatDialogDefault(pageId: number, dialogId: number, value: string): string {
+  return line("DIALOGDEFAULT", [pageId, dialogId + dialogText(value)]);
+}
+
+export function formatDialogReply(pageId: number, dialogId: number, action: "ok" | "cancel", value = ""): string {
+  return line("DIALOGREPLY", [pageId, dialogId, action + dialogText(value)]);
+}
+
+export function formatDialogEnd(pageId: number, dialogId: number): string {
+  return line("DIALOGEND", [pageId, dialogId]);
+}
+
 export function formatAuthReq(pageId: number, scheme: string, realm: string): string {
   return line("AUTHREQ", [pageId, scheme, realm]);
 }

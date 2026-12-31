@@ -106,7 +106,7 @@
           <label><input id="network-in" type="checkbox" checked /> In</label>
           <label><input id="network-out" type="checkbox" checked /> Out</label>
           <label><input id="network-images" type="checkbox" checked /> Images</label>
-          <label><input id="network-auth" type="checkbox" autocomplete="off" /> Show passwords and realms</label>
+          <label><input id="network-auth" type="checkbox" autocomplete="off" /> Show passwords, realms and dialog text</label>
         </div>
         <button id="network-clear" type="button">Clear</button>
       </div>
@@ -192,6 +192,17 @@
         <div class="actions">
           <button id="settings-cancel" type="button">Cancel</button>
           <button id="settings-apply" type="submit" disabled>Apply</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="site-dialog" aria-labelledby="site-title" aria-describedby="site-message">
+      <form id="site-form" autocomplete="off">
+        <h2 id="site-title"></h2>
+        <p id="site-message" dir="auto"></p>
+        <input id="site-value" type="text" aria-label="Prompt response" dir="auto" />
+        <div class="actions">
+          <button id="site-cancel" type="button">Cancel</button>
+          <button id="site-ok" type="submit">OK</button>
         </div>
       </form>
     </dialog>

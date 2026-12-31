@@ -1,3 +1,5 @@
+import { MAX_CLIENT_LINE } from "../protocol/line";
+import { formatDialogReply } from "../protocol/format";
 import { InboundAssembler } from "../protocol/assemble";
 import type { Area, InboundEvent, ServerMessage } from "../protocol/messages";
 import { PROTOCOL_VERSION } from "../protocol/version";
@@ -85,6 +87,13 @@ const findNext = requiredElement<HTMLButtonElement>("#find-next");
 const findPrev = requiredElement<HTMLButtonElement>("#find-prev");
 const findClear = requiredElement<HTMLButtonElement>("#find-clear");
 const findCount = requiredElement<HTMLElement>("#find-count");
+const siteDialog = requiredElement<HTMLDialogElement>("#site-dialog");
+const siteForm = requiredElement<HTMLFormElement>("#site-form");
+const siteTitle = requiredElement<HTMLElement>("#site-title");
+const siteMessage = requiredElement<HTMLElement>("#site-message");
+const siteValue = requiredElement<HTMLInputElement>("#site-value");
+const siteOk = requiredElement<HTMLButtonElement>("#site-ok");
+const siteCancel = requiredElement<HTMLButtonElement>("#site-cancel");
 const authDialog = requiredElement<HTMLDialogElement>("#auth");
 const authForm = requiredElement<HTMLFormElement>("#auth-form");
 const authRealm = requiredElement<HTMLElement>("#auth-realm");
@@ -132,7 +141,8 @@ let lastMove = 0;
 let level1Armed = false;
 const buttonCounts = new Map<number, number>();
 let activeId = 0;
-type Challenge = Extract<ServerMessage, { kind: "authreq" }>;
+type SiteDialog = Extract<ServerMessage, { kind: "dialog" }> & { defaultValue?: string };
+type Challenge = Extract<ServerMessage, { kind: "authreq" }> | SiteDialog;
 let challenges: Challenge[] = [];
 const uploads = new Map<number, () => void>();
 let sessionId = "";
@@ -455,11 +465,33 @@ function syncFind(): void {
 }
 
 function showChallenge(): void {
-  const next = challenges[0];
+  const current = challenges[0];
+  const next = current?.kind === "authreq" ? current : undefined;
   authRealm.textContent = next?.realm ?? "";
   authUser.value = "";
   authPass.value = "";
   for (const control of [authUser, authPass, authSubmit, authCancel]) control.disabled = !next;
+  if (siteDialog.open) siteDialog.close();
+  siteValue.setCustomValidity("");
+  siteValue.value = "";
+  siteMessage.textContent = "";
+  if (current?.kind === "dialog") {
+    if (authDialog.open) authDialog.close();
+    const prompt = current.dialogType === "prompt";
+    if (prompt && current.defaultValue === undefined) return;
+    siteTitle.textContent = "Page " + current.pageId + " · " + current.origin;
+    siteMessage.textContent = current.message;
+    siteMessage.scrollTop = 0;
+    siteValue.hidden = !prompt;
+    siteValue.value = current.defaultValue ?? "";
+    siteCancel.hidden = current.dialogType === "alert";
+    siteDialog.showModal();
+    if (prompt) {
+      siteValue.focus();
+      siteValue.select();
+    } else siteOk.focus();
+    return;
+  }
   if (!next) {
     if (authDialog.open) authDialog.close();
     return;
@@ -469,14 +501,15 @@ function showChallenge(): void {
   setStatus("sign in");
 }
 
-function clearAuth(): void {
+function clearChallenges(): void {
   challenges = [];
   showChallenge();
 }
 
 function answerChallenge(value = ""): void {
-  const current = challenges.shift();
-  if (!current) return;
+  const current = challenges[0];
+  if (current?.kind !== "authreq") return;
+  challenges.shift();
   sendLine(`AUTH ${current.pageId} ${current.scheme}${value ? " " + value : ""}`);
   showChallenge();
 }
@@ -594,7 +627,10 @@ function recordNetwork(
   dir.textContent = direction === "note" ? "—" : direction;
   const body = document.createElement("span");
   body.className = "body";
-  const masked = text.replace(/^(AUTH(?:REQ)? \d+ \S+) [\s\S]+$/, "$1 [redacted]");
+  const masked = text.replace(
+    /^(AUTH(?:REQ)? \d+ \S+|DIALOG \d+ \d+ \S+ \S+|DIALOGDEFAULT \d+ \d+|DIALOGREPLY \d+ \d+ \S+) [\s\S]+$/,
+    "$1 [redacted]",
+  );
   if (masked !== text) authRows.set(item, { body, raw: text, masked });
   body.textContent = networkAuth.checked ? text : masked;
   item.append(dir, body);
@@ -1417,7 +1453,7 @@ function onServerMessage(message: ServerMessage): void {
       sawShutdown = true;
       sessionId = "";
       features.delete("resume");
-      clearAuth();
+      clearChallenges();
       clearTransfers();
       setReady(false);
       setStatus(`shutdown ${message.reason}`.trim());
@@ -1444,6 +1480,23 @@ function onServerMessage(message: ServerMessage): void {
         setStatus("upload");
         offerUpload(message.pageId, message.url);
       }
+      break;
+    case "dialogdefault":
+    case "dialogend": {
+      const current = challenges.find(
+        (item) => item.kind === "dialog" && item.pageId === message.pageId && item.dialogId === message.dialogId,
+      );
+      if (current?.kind !== "dialog") break;
+      const visible = challenges[0] === current;
+      if (message.kind === "dialogend") challenges.splice(challenges.indexOf(current), 1);
+      else current.defaultValue = message.value;
+      if (visible) showChallenge();
+      break;
+    }
+    case "dialog":
+      if (!pages.has(message.pageId)) break;
+      challenges.push(message);
+      if (challenges.length === 1) showChallenge();
       break;
     case "authreq":
       if (!features.has("auth") || !pages.has(message.pageId) || message.scheme !== "basic") break;
@@ -1528,7 +1581,7 @@ function resetConnection(): void {
   renderTabs();
   setReady(false);
   clearTransfers();
-  clearAuth();
+  clearChallenges();
   findCount.textContent = "";
   changedEl.textContent = "";
   focusEl.textContent = "focus none";
@@ -1612,7 +1665,7 @@ function connect(): void {
     authRows.clear();
     recordNetwork("note", "disconnected");
     expectImage = null;
-    clearAuth();
+    clearChallenges();
     clearTransfers();
     setReady(false);
     reconnectButton.hidden = false;
@@ -1620,6 +1673,33 @@ function connect(): void {
     if (!sawShutdown) setStatus("disconnected");
   });
 }
+
+function answerDialog(accept: boolean): void {
+  const current = challenges[0];
+  if (current?.kind !== "dialog" || !siteDialog.open) return;
+  const action = accept || current.dialogType === "alert" ? "ok" : "cancel";
+  const value = accept && current.dialogType === "prompt" ? siteValue.value : "";
+  const reply = formatDialogReply(current.pageId, current.dialogId, action, value);
+  if (reply.length > MAX_CLIENT_LINE) {
+    siteValue.setCustomValidity("This response is too long. Shorten it or choose Cancel.");
+    siteValue.reportValidity();
+    return;
+  }
+  sendLine(reply);
+  challenges.shift();
+  showChallenge();
+}
+
+siteValue.addEventListener("input", () => siteValue.setCustomValidity(""));
+siteForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  answerDialog(true);
+});
+siteDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  answerDialog(false);
+});
+siteCancel.addEventListener("click", () => answerDialog(false));
 
 authForm.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1703,7 +1783,7 @@ keyCapture.addEventListener("keydown", (event) => {
 window.addEventListener("keydown", (event) => {
   if (clientLevel !== 1 || !ready || !features.has("scroll")) return;
   if (event.key !== "PageUp" && event.key !== "PageDown") return;
-  if (settingsDialog.open || authDialog.open) return;
+  if (settingsDialog.open || authDialog.open || siteDialog.open) return;
   const target = event.target;
   if (target instanceof HTMLElement && target !== keyCapture && target.closest("input, textarea, select")) return;
   const page = currentPage();

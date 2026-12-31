@@ -1,3 +1,5 @@
+export const MAX_CLIENT_LINE = 65_536;
+
 export type WireLine = { ok: true; line: string } | { ok: false; reason: string };
 
 /** One PRP control message is a single LF-terminated line. */

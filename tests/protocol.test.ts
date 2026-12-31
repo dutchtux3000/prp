@@ -1,7 +1,17 @@
 import { readWireLine } from "../src/protocol/line";
 import { expect, test } from "bun:test";
 import { InboundAssembler } from "../src/protocol/assemble";
-import { formatAuthReq, formatDownload, formatError, formatFrame, formatSize, formatTitle } from "../src/protocol/format";
+import {
+  formatDialog,
+  formatDialogDefault,
+  formatDialogReply,
+  formatAuthReq,
+  formatDownload,
+  formatError,
+  formatFrame,
+  formatSize,
+  formatTitle,
+} from "../src/protocol/format";
 import { parseClientLine, parseServerLine } from "../src/protocol/parse";
 import { decodePng, rgba } from "./png";
 import { testPng } from "../src/server/test-image";
@@ -337,5 +347,36 @@ test("accepts a single line with compatible endings and rejects embedded breaks"
   }
   for (const separator of ["\n", "\r\n", "\r"]) {
     expect(readWireLine("PING" + separator + "QUIT").ok).toBe(false);
+  }
+});
+
+test("dialog text preserves spaces, line breaks, Unicode and literal escapes", () => {
+  const text = "  café \\n\r\nQUIT\n\\  ";
+  const request = formatDialog(2, 7, "prompt", "https://example.org", text);
+  expect(readWireLine(request).ok).toBe(true);
+  expect(parseServerLine(request.slice(0, -1))).toEqual({
+    kind: "dialog",
+    pageId: 2,
+    dialogId: 7,
+    dialogType: "prompt",
+    origin: "https://example.org",
+    message: text,
+  });
+  expect(parseServerLine(formatDialogDefault(2, 7, text).slice(0, -1))).toEqual({
+    kind: "dialogdefault",
+    pageId: 2,
+    dialogId: 7,
+    value: text,
+  });
+  expect(parseClientLine(formatDialogReply(2, 7, "ok", text).slice(0, -1))).toEqual({
+    kind: "dialogreply",
+    pageId: 2,
+    dialogId: 7,
+    action: "ok",
+    value: text,
+  });
+  expect(formatDialogDefault(2, 7, "")).toBe("DIALOGDEFAULT 2 7\n");
+  for (const tail of ["2 7 cancel extra", "2 7 ok \\x", "2 7 yes", "2 -1 ok", "2 7 ok \\"]) {
+    expect(parseClientLine("DIALOGREPLY " + tail).kind).toBe("invalid");
   }
 });
