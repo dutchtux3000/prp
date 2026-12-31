@@ -9,6 +9,7 @@ export const PROTOCOL_FEATURES = [
   "upload",
   "auth",
   "resume",
+  "darkmode",
 ] as const;
 
 /** Features a Level 1 client may offer. Anything else in the protocol is Level 2. */
@@ -26,12 +27,13 @@ export function sessionLevel(features: Iterable<string>): 1 | 2 {
 
 /**
  * Preferences the session applies. Level 1 uses the picture and zoom keys.
- * Level 2 adds `updates` and `newpage` only when the client offered that feature.
+ * Level 2 adds `updates`, `newpage` and `darkmode` only when the client offered that feature.
  */
 export function prefsForSession(features: Iterable<string>, prefers: ReadonlyMap<string, string>): Map<string, string> {
   const offered = new Set(features);
   const allowed = new Set<string>(LEVEL1_PREF_KEYS);
   if (sessionLevel(offered) === 2) {
+    if (offered.has("darkmode")) allowed.add("darkmode");
     if (offered.has("updates")) allowed.add("updates");
     if (offered.has("newpage")) allowed.add("newpage");
   }

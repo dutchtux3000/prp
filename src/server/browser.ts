@@ -261,20 +261,32 @@ export class BrowserPool {
     hooks: SessionHooks,
     watchChanges: boolean,
     authenticate: boolean,
+    darkMode = false,
   ): Promise<RemoteSession> {
     if (!this.browser) throw new Error("browser is not running");
-    return RemoteSession.open(this.browser, width, height, scale, hooks, watchChanges, authenticate, this.renderZoom);
+    return RemoteSession.open(
+      this.browser,
+      width,
+      height,
+      scale,
+      hooks,
+      watchChanges,
+      authenticate,
+      this.renderZoom,
+      darkMode,
+    );
   }
 
   /**
    * Open a page that is not part of any session, screenshot one viewport, and close it.
    * `deviceScaleFactor` stays 1, so the PNG is one pixel per requested pixel.
    */
-  async captureUrl(url: string, width: number, height: number): Promise<Uint8Array> {
+  async captureUrl(url: string, width: number, height: number, darkMode = false): Promise<Uint8Array> {
     if (!this.browser) throw new Error("browser is not running");
     const context = await this.browser.newContext({
       viewport: { width, height },
       deviceScaleFactor: 1,
+      colorScheme: darkMode ? "dark" : "light",
       reducedMotion: "reduce",
       userAgent: chromeUserAgent(this.browser.version()),
     });
@@ -351,7 +363,12 @@ export class RemoteSession {
     private watchChanges: boolean,
     private authenticate: boolean,
     private readonly renderZoom: boolean,
-  ) {}
+    private readonly initialDarkMode: boolean,
+  ) {
+    this.darkMode = initialDarkMode;
+  }
+
+  private darkMode: boolean;
 
   static async open(
     browser: Browser,
@@ -362,8 +379,9 @@ export class RemoteSession {
     watchChanges: boolean,
     authenticate: boolean,
     renderZoom = false,
+    darkMode = false,
   ): Promise<RemoteSession> {
-    const session = new RemoteSession(browser, hooks, watchChanges, authenticate, renderZoom);
+    const session = new RemoteSession(browser, hooks, watchChanges, authenticate, renderZoom, darkMode);
     try {
       await session.attach(width, height, scale);
       await session.createPage(width, height);
@@ -438,6 +456,15 @@ export class RemoteSession {
     const slot = this.bind(page, this.nextId++);
     await this.place(slot, width, height);
     return slot.id;
+  }
+
+  async setDarkMode(enabled: boolean): Promise<void> {
+    if (this.darkMode === enabled) return;
+    for (const slot of this.slots.values()) {
+      if (slot.closing || slot.page.isClosed()) continue;
+      await slot.page.emulateMedia({ colorScheme: enabled ? "dark" : "light" });
+    }
+    this.darkMode = enabled;
   }
 
   async setZoom(scale: number): Promise<void> {
@@ -915,6 +942,7 @@ export class RemoteSession {
       viewport: { width, height },
       deviceScaleFactor: 1,
       acceptDownloads: true,
+      colorScheme: this.initialDarkMode ? "dark" : "light",
       reducedMotion: "reduce",
       userAgent: chromeUserAgent(this.browser.version()),
     });
@@ -994,6 +1022,10 @@ export class RemoteSession {
   }
 
   private async place(slot: PageSlot, width: number, height: number): Promise<void> {
+    // New tabs and popups inherit the context's original scheme, even after a live change.
+    if (this.darkMode !== this.initialDarkMode && !slot.page.isClosed()) {
+      await slot.page.emulateMedia({ colorScheme: this.darkMode ? "dark" : "light" });
+    }
     slot.viewWidth = width;
     slot.viewHeight = height;
     if (this.renderZoom) {

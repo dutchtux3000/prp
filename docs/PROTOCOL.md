@@ -128,6 +128,7 @@ Features are short tokens. Both sides advertise support; only the intersection i
 | `newpage`  | Control of new tabs/windows                  |
 | `auth`     | Authentication                               |
 | `upload`   | File upload                                  |
+| `darkmode` | Page color scheme preference                 |
 
 #### 6.4. Preferences
 
@@ -145,6 +146,7 @@ Clients MAY send repeated `PREFER` lines during the handshake and after `READY` 
 | `dither`  | `d`, `n`, `p`        | Dither mode                                  |
 | `scale`   | `1.0`                | Session zoom                                 |
 | `updates` | `off`, `on`, `2`     | Update push policy                           |
+| `darkmode` | `off`, `on` | Light or dark page color scheme |
 | `newpage` | `allow`, `block`, `samepage` | New-tab/window policy               |
 
 After `READY`, the server MUST apply each valid preference in command order. Only the named setting changes. Unknown keys, invalid values, unnegotiated formats and preferences for unnegotiated features leave the current settings unchanged. No acknowledgement or second `READY` is required.
@@ -152,6 +154,7 @@ After `READY`, the server MUST apply each valid preference in command order. Onl
 - Picture changes apply to the next snapshot of each page. That snapshot MUST include a full frame even with `partial`. Send `REFRESH` to see the change immediately.
 - A change to `scale` sets session zoom as in `VIEW`, preserves viewport dimensions and sends a fresh full snapshot of each page.
 - `updates` controls subsequent spontaneous updates and `newpage` controls subsequent popups and explicit `NEWPAGE` commands (section 7). Neither triggers a snapshot.
+- When `darkmode` is negotiated, `PREFER darkmode on` requests a dark `prefers-color-scheme` and `off` requests light. Each handshake, including resume, defaults to light. The preference applies to all open pages, new pages, popups and `TEST` renders. Sites choose how to respond. A live change MUST send a fresh full snapshot of every open page, even with updates off or `partial` enabled.
 
 #### 6.5. Resume
 
@@ -172,7 +175,7 @@ Level 1 and Level 2 are client profiles for version 1. The level has no token on
 
 **Level 1** is one page, shown as a picture of the viewport.
 
-The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `multipage`, `partial`, `resume`, `search`, `updates`, `newpage`, `auth`, and `upload`. With `newpage` not negotiated, the server closes a tab or window the browser opens, and the session keeps a single page.
+The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `multipage`, `partial`, `resume`, `search`, `updates`, `newpage`, `auth`, `darkmode`, and `upload`. With `newpage` not negotiated, the server closes a tab or window the browser opens, and the session keeps a single page.
 
 `partial` is not negotiated, so every snapshot carries a full `FRAME` of the viewport. The snapshot also carries `TITLE`, `HISTORY`, `FOCUS`, and `STATUS`. It carries `SIZE` when `scroll` is negotiated. The server sends `MAP` and the `AREA` lines that follow it. A Level 1 client ignores `MAP` and `AREA`.
 
@@ -229,6 +232,7 @@ READY
 - A picture of only the changed rectangle: feature `partial`, and `FRAME` with `x y`.
 - Sign-in: feature `auth`, the line `AUTHREQ`, and the command `AUTH`.
 - Sending a file to the page: feature `upload` and the line `UPLOAD`.
+- Page color scheme uses feature `darkmode` and `PREFER darkmode on` or `PREFER darkmode off`.
 - Reconnect: feature `resume` and `session_id` on `HELLO`.
 - Pointer actions beyond one left click: `MOUSE`, `DOWN`, `UP`, a `button` other than `1`, a `count` other than `1`, and the modifiers `shift`, `ctrl`, `alt`, and `meta`.
 - `KEY` names other than `enter` and `backspace`, and a modifier on `KEY`. `KEY 0 a ctrl` is one such line.
@@ -433,7 +437,7 @@ The reference server implements `png`, `jpeg` and `gif`. The tokens `gip`, `abm`
 - A numeric `PREFER colors` value (`2`, `16`, `216`, or `256`) limits the palette before encoding. `PREFER colors full` removes the limit and is the default when omitted during the handshake. PNG preserves the original colors, JPEG still uses lossy compression, and GIF still supports at most 256 colors. Other values are ignored.
 - `PREFER dither` is `n` (nearest, the default), `d` (Floyd–Steinberg, left to right), or `p` (4×4 ordered). The server retains the selected mode while `colors` is `full` and applies it only with a numeric palette size. Any other value is ignored.
 - Palettes are fixed. `2` is black or white by rounded luminance `0.299 R + 0.587 G + 0.114 B`, with values below 128 mapping to black. `16` is red `{0, 85, 170, 255}` and green and blue `{0, 255}`. `216` is the web-safe cube `{0, 51, 102, 153, 204, 255}` on each channel. `256` is red and green `{0, 36, 73, 109, 146, 182, 219, 255}` and blue `{0, 85, 170, 255}`. Nearest color is per channel, except `2`, which uses luminance.
-- `TEST` renders `/tests/article` in a browser page that is not part of the session, then encodes that viewport with the requested format and the session's quality, colors, and dither preferences. The picture does not replace a page or change its URL. A format outside the negotiated set sends `ERROR unsupported format`. A width outside 1 through 1920, or a height outside 1 through 1080, sends `ERROR viewport is out of range`.
+- `TEST` renders `/tests/article` in a browser page that is not part of the session, then encodes that viewport with the requested format and the session's color scheme, quality, colors, and dither preferences. The picture does not replace a page or change its URL. A format outside the negotiated set sends `ERROR unsupported format`. A width outside 1 through 1920, or a height outside 1 through 1080, sends `ERROR viewport is out of range`.
 
 ### 12. Search
 

@@ -109,6 +109,14 @@
       .refs { font-size: 13px; line-height: 1.4; }
       .columns { margin: 0 0 0.8em; padding-left: 1.2em; }
       .columns li { margin: 0 0 0.25em; }
+      @media (prefers-color-scheme: dark) {
+        html, body, .search, .tabs { background: #17191c; color: #e8eaed; }
+        .banner, .infobox, .toc { background: #25282c; }
+        .tabs .here, .infobox .caption, .infobox .label { color: inherit; }
+        .tabs .here { border-bottom-color: currentColor; }
+        .site-sub { color: #b6bec7; }
+        a { color: #91baff; }
+      }
     </style>
   </head>
   <body>

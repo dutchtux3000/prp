@@ -20,8 +20,9 @@ let ditherText = "n";
 let updatesText = "off";
 let popupText = "allow";
 let showMap = false;
+let darkMode = false;
 let clientLevel: 1 | 2 = 2;
-const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload auth resume";
+const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload auth resume darkmode";
 let pendingView = false;
 const rememberedViews = new Map<number, { width: number; height: number }>();
 
@@ -63,6 +64,8 @@ const refreshButton = requiredElement<HTMLButtonElement>("#refresh");
 const viewWidthInput = requiredElement<HTMLInputElement>("#view-width");
 const viewHeightInput = requiredElement<HTMLInputElement>("#view-height");
 const viewScaleInput = requiredElement<HTMLInputElement>("#view-scale");
+const darkModeInput = requiredElement<HTMLInputElement>("#darkmode");
+const settingsAppearance = requiredElement<HTMLElement>("#settings-appearance");
 const showMapInput = requiredElement<HTMLInputElement>("#show-map");
 const levelSelect = requiredElement<HTMLSelectElement>("#level");
 const settingsUpdates = requiredElement<HTMLElement>("#settings-updates");
@@ -456,6 +459,7 @@ function setReady(value: boolean): void {
   viewWidthInput.disabled = !value;
   viewHeightInput.disabled = !value;
   viewScaleInput.disabled = !value;
+  darkModeInput.disabled = !value || !features.has("darkmode");
   showMapInput.disabled = !value || clientLevel !== 2;
   formatSelect.disabled = !value || !formats.size;
   qualityInput.disabled = !value;
@@ -889,9 +893,10 @@ function syncLevelFields(level: 1 | 2): void {
   const advanced = level === 2;
   settingsUpdates.hidden = !advanced;
   settingsPopups.hidden = !advanced;
+  settingsAppearance.hidden = !advanced;
   settingsMap.hidden = !advanced;
   settingsNote.textContent = advanced
-    ? "Picture, updates, and popups apply when the session reconnects. Viewport and map boxes apply immediately."
+    ? "Picture, updates, and popups apply when the session reconnects. Viewport, dark mode, and map boxes apply immediately."
     : "Picture applies when the session reconnects. Viewport applies immediately.";
 }
 
@@ -980,6 +985,7 @@ function fillSettingsForm(): void {
   ditherSelect.value = ditherText;
   updatesSelect.value = updatesText;
   newpageSelect.value = popupText;
+  darkModeInput.checked = darkMode;
   showMapInput.checked = showMap;
   levelSelect.value = String(clientLevel);
   syncDither();
@@ -1037,6 +1043,8 @@ function applySettings(): void {
   ditherText = dither;
   updatesText = updates;
   popupText = popups;
+  const darkModeChanged = level === 2 && darkMode !== darkModeInput.checked;
+  darkMode = darkModeInput.checked;
   showMap = maps;
   clientLevel = level;
   viewWidth = width;
@@ -1056,6 +1064,7 @@ function applySettings(): void {
     connect();
     return;
   }
+  if (darkModeChanged && features.has("darkmode")) sendLine(`PREFER darkmode ${darkMode ? "on" : "off"}`);
   if (!viewChanged) return;
   pendingView = true;
   flushPendingView();
@@ -1510,6 +1519,7 @@ function connect(): void {
     sendLine(`PREFER dither ${ditherText}`);
     sendLine(`PREFER scale ${viewScaleText}`);
     if (clientLevel === 2) {
+      sendLine(`PREFER darkmode ${darkMode ? "on" : "off"}`);
       sendLine(`PREFER updates ${updatesText}`);
       sendLine(`PREFER newpage ${popupText}`);
     }

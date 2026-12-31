@@ -20,6 +20,7 @@ test("a level is the features the client offers", () => {
   expect(sessionLevel([])).toBe(1);
   expect(sessionLevel(["scroll", "search"])).toBe(2);
   expect(sessionLevel(["resume"])).toBe(2);
+  expect(sessionLevel(["darkmode"])).toBe(2);
 });
 
 test("level 1 keeps picture preferences and drops update and popup preferences", () => {
@@ -31,6 +32,7 @@ test("level 1 keeps picture preferences and drops update and popup preferences",
     ["scale", "1"],
     ["updates", "on"],
     ["newpage", "block"],
+    ["darkmode", "on"],
   ]);
   expect(prefsForSession(["scroll"], prefers)).toEqual(
     new Map([
@@ -120,6 +122,7 @@ test("the web client switches level and the server follows that level", async ()
     await page.waitForFunction(() => document.querySelector("#settings-updates")?.hasAttribute("hidden") === true);
     expect(await page.locator("#settings-popups").isHidden()).toBe(true);
     expect(await page.locator("#settings-map").isHidden()).toBe(true);
+    expect(await page.locator("#darkmode").isHidden()).toBe(true);
     expect(await page.locator("#settings-note").innerText()).toBe(
       "Picture applies when the session reconnects. Viewport applies immediately.",
     );
@@ -229,10 +232,11 @@ test("the web client switches level and the server follows that level", async ()
         go &&
         !go.disabled &&
         document.querySelector("#status")?.textContent === "ready" &&
-        lines.includes("FEATURES scroll multipage newpage search updates partial upload auth resume"),
+        lines.includes("FEATURES scroll multipage newpage search updates partial upload auth resume darkmode"),
       );
     });
     const level2Lines = await page.locator('#network-log li[data-dir="out"] .body').allTextContents();
+    expect(level2Lines).toContain("PREFER darkmode off");
     expect(level2Lines).toContain("PREFER updates off");
     expect(level2Lines).toContain("PREFER newpage allow");
     expect(await page.locator("#find").isHidden()).toBe(false);

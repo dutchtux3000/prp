@@ -60,7 +60,7 @@ import { cropRgba, decodePng, dirtyRect } from "./png";
 
 export { resolveNavigation };
 
-const KNOWN_PREFS = new Set(["format", "colors", "quality", "dither", "scale", "updates", "newpage"]);
+const KNOWN_PREFS = new Set(["format", "colors", "quality", "dither", "scale", "updates", "newpage", "darkmode"]);
 const MAX_LINE = 65_536;
 const MAX_PAGES = 8;
 
@@ -121,6 +121,7 @@ export class PrpSession {
   private upload = false;
   private auth = false;
   private resume = false;
+  private darkMode = false;
   private featureList: string[] = [];
   private readonly authChallenges = new Map<
     string,
@@ -325,6 +326,7 @@ export class PrpSession {
       return;
     }
     if (message.kind === "prefer") {
+      if (message.key === "darkmode" && message.value !== "on" && message.value !== "off") return;
       if (KNOWN_PREFS.has(message.key)) this.prefers.set(message.key, message.value);
       return;
     }
@@ -403,6 +405,10 @@ export class PrpSession {
       this.resume = true;
       features.push("resume");
     }
+    if (this.offeredFeatures.has("darkmode")) {
+      features.push("darkmode");
+      this.darkMode = prefs.get("darkmode") === "on";
+    }
     this.featureList = features;
     if (this.resumeId) {
       this.sessionId = this.resumeId;
@@ -453,6 +459,7 @@ export class PrpSession {
         this.browserHooks(),
         this.updateInterval !== null,
         this.auth,
+        this.darkMode,
       );
     } catch (error) {
       console.error("prp browser session failed", error instanceof Error ? error.message : "error");
@@ -517,8 +524,8 @@ export class PrpSession {
         });
       }
       if (this.closed || !this.remote) return;
-      const ids = [...this.pages.keys()].sort((left, right) => left - right);
-      for (const pageId of ids) await this.emitSnapshot(pageId);
+      await this.remote.setDarkMode(this.darkMode);
+      await this.snapshotAll();
       return;
     }
     if (held) {
@@ -529,6 +536,15 @@ export class PrpSession {
   }
 
   private async applyPreference(key: string, value: string): Promise<void> {
+    if (key === "darkmode") {
+      if (!this.remote || !this.featureList.includes("darkmode") || (value !== "on" && value !== "off")) return;
+      const enabled = value === "on";
+      if (enabled === this.darkMode) return;
+      await this.remote.setDarkMode(enabled);
+      this.darkMode = enabled;
+      await this.snapshotAll();
+      return;
+    }
     if (key === "scale") {
       const scale = parseDecimal(value);
       const page = this.pages.values().next().value;
@@ -638,7 +654,7 @@ export class PrpSession {
         this.send(formatError(problem));
         return;
       }
-      const png = await captureTestArticle(this.pool, this.origin, width, height);
+      const png = await captureTestArticle(this.pool, this.origin, width, height, this.darkMode);
       const image = transcodePng(png, { ...this.frameOptions(), format });
       this.outbound.pair(formatTest(format, image.width, image.height, image.bytes.byteLength), image.bytes);
       return;
@@ -978,12 +994,13 @@ export class PrpSession {
     page.width = width;
     page.height = height;
     this.scale = scale;
-    if (scaleChanged) this.baselines.clear();
-    else this.baselines.delete(page.id);
-    if (!scaleChanged) {
-      await this.emitSnapshot(page.id);
-      return;
-    }
+    if (scaleChanged) return this.snapshotAll();
+    this.baselines.delete(page.id);
+    await this.emitSnapshot(page.id);
+  }
+
+  private async snapshotAll(): Promise<void> {
+    this.baselines.clear();
     for (const item of [...this.pages.values()].sort((left, right) => left.id - right.id)) {
       await this.emitSnapshot(item.id);
     }
