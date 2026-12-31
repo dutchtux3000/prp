@@ -95,6 +95,7 @@ test("uses negotiated formats and ignores features the server did not accept", a
     expect(await page.inputValue("#format")).toBe("jpeg");
     expect(await page.textContent("#probe")).toBe("Test JPEG");
     await page.locator("#screen").dispatchEvent("wheel", { deltaY: 100 });
+    await page.click("#more");
     await page.click("#probe");
     await page.click("#refresh");
     const lines = await outbound(page);
@@ -200,7 +201,7 @@ test("reconnect renegotiates formats and features without sending QUIT", async (
     await page.waitForSelector("#uploads input");
     expect(await page.isEnabled("#query")).toBe(true);
     await page.click("#reconnect");
-    await page.waitForSelector("#probe:enabled");
+    await page.waitForSelector("#probe:enabled", { state: "attached" });
     expect(await page.textContent("#probe")).toBe("Test GIF");
     expect(await page.isDisabled("#query")).toBe(true);
     expect(await page.locator("#uploads li").count()).toBe(0);

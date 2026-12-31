@@ -354,6 +354,7 @@ test("shows the signed-in page after clicking Auth when updates are off", async 
       return Boolean(tests && !tests.disabled && document.querySelector("#status")?.textContent === "ready");
     });
     expect(await page.inputValue("#updates")).toBe("off");
+    await page.click("#more");
     await page.click("#tests");
     await page.waitForFunction(() => {
       const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;

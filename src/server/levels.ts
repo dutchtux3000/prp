@@ -10,6 +10,7 @@ export const PROTOCOL_FEATURES = [
   "auth",
   "resume",
   "darkmode",
+  "selection",
 ] as const;
 
 /** Features a Level 1 client may offer. Anything else in the protocol is Level 2. */

@@ -140,6 +140,7 @@ test("the about button opens the session page", async () => {
       return Boolean(about && !about.disabled && /^[0-9a-f]{8}$/.test(session));
     });
     const shortId = await page.locator("#session").innerText();
+    await page.click("#more");
     await page.click("#about");
     await page.waitForFunction(() => {
       const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;

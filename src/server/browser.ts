@@ -1,3 +1,4 @@
+import { changeSelection, readSelection } from "./selection";
 import { dirname, join } from "node:path";
 import type { Browser, BrowserContext, BrowserType, CDPSession, Download, FileChooser, Page, Route } from "playwright";
 import { basicRealm } from "./auth";
@@ -187,6 +188,7 @@ export type Capture = {
   width: number;
   height: number;
   areas: MappedArea[];
+  selectionLength?: number;
   focus: number | "none";
 };
 
@@ -769,7 +771,17 @@ export class RemoteSession {
     }
   }
 
-  async capture(id: number): Promise<Capture> {
+  async selectedText(id: number, limit: number): Promise<string | null> {
+    const result = await this.page(id).evaluate(readSelection, limit);
+    if (result.length > limit) return null;
+    return result.text ?? "";
+  }
+
+  async changeSelection(id: number, action: "all" | "document" | "clear"): Promise<void> {
+    await this.page(id).evaluate(changeSelection, action);
+  }
+
+  async capture(id: number, selection = false): Promise<Capture> {
     const page = this.page(id);
     const model = await this.readModel(page);
     const history = await this.historyFlags(page);
@@ -804,6 +816,7 @@ export class RemoteSession {
       width: presented.width,
       height: presented.height,
       areas: presented.model.areas,
+      selectionLength: selection ? (await page.evaluate(readSelection, -1)).length : undefined,
       focus: presented.model.focus,
     };
   }

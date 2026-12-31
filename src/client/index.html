@@ -17,16 +17,33 @@
         <input id="url" type="text" spellcheck="false" autocomplete="off" disabled placeholder="/tests" />
         <button id="go" type="submit" disabled>Go</button>
       </form>
-      <button id="tests" type="button" disabled>Tests</button>
-      <button id="config" type="button" disabled>Config</button>
-      <button id="about" type="button" disabled>About</button>
       <button id="settings-open" type="button">Settings</button>
       <button id="refresh" type="button" disabled>Refresh</button>
-      <button id="probe" type="button" disabled>Test PNG</button>
       <button id="reconnect" type="button">Reconnect</button>
       <button id="quit" type="button" disabled title="End this session and close all remote pages">Quit</button>
       <button id="network-open" type="button" aria-expanded="false" aria-controls="network">Network</button>
+      <button id="more" type="button" popovertarget="actions" aria-label="More actions" title="More actions">•••</button>
+      <div id="actions" popover>
+        <div id="selection-actions" hidden>
+          <button id="copy" type="button" disabled>Copy</button>
+          <button id="select-all" type="button">Select all</button>
+          <button id="select-document" type="button">Select entire page</button>
+          <button id="clear-selection" type="button" disabled>Clear selection</button>
+          <hr>
+        </div>
+        <button id="tests" type="button" disabled>Tests</button>
+        <button id="config" type="button" disabled>Config</button>
+        <button id="about" type="button" disabled>About</button>
+        <button id="probe" type="button" disabled>Test PNG</button>
+      </div>
     </header>
+    <dialog id="manual-copy">
+      <form method="dialog">
+        <label for="copy-text">Automatic copy unavailable. Copy the selected text below.</label>
+        <textarea id="copy-text" readonly rows="6"></textarea>
+        <button>Close</button>
+      </form>
+    </dialog>
     <form id="find">
       <label for="query">Find</label>
       <input id="query" type="text" spellcheck="false" autocomplete="off" disabled />
@@ -42,7 +59,7 @@
     <div id="stage">
       <div id="viewport">
         <div id="screen-frame">
-          <canvas id="screen" width="1024" height="768"></canvas>
+          <canvas id="screen" tabindex="0" width="1024" height="768"></canvas>
           <div id="map-overlay" hidden></div>
         </div>
         <div

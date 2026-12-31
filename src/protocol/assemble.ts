@@ -3,11 +3,12 @@ import type { Area, InboundEvent, ServerMessage } from "./messages";
 import { parseServerLine } from "./parse";
 
 type Pending =
+  | { kind: "text"; message: Extract<ServerMessage, { kind: "text" }> }
   | { kind: "frame"; message: Extract<ServerMessage, { kind: "frame" }> }
   | { kind: "test"; message: Extract<ServerMessage, { kind: "test" }> };
 
 /**
- * Pairs each `FRAME` or `TEST` header with the next binary message and collects
+ * Pairs each nonempty `TEXT`, `FRAME` or `TEST` header with the next binary message and collects
  * a `MAP` until its declared number of `AREA` lines has arrived.
  */
 export class InboundAssembler {
@@ -37,6 +38,11 @@ export class InboundAssembler {
     }
     if (message.kind === "test") {
       this.pending = { kind: "test", message };
+      return events;
+    }
+    if (message.kind === "text") {
+      if (message.length === 0) events.push({ type: "text", pageId: message.pageId, text: "" });
+      else this.pending = { kind: "text", message };
       return events;
     }
     if (message.kind === "map") {
@@ -79,6 +85,14 @@ export class InboundAssembler {
     this.pending = null;
     if (bytes.byteLength !== pending.message.length) {
       return [{ type: "protocol-error", reason: "binary length mismatch" }];
+    }
+    if (pending.kind === "text") {
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        return [{ type: "text", pageId: pending.message.pageId, text }];
+      } catch {
+        return [{ type: "protocol-error", reason: "invalid UTF-8 selection" }];
+      }
     }
     const copy = new Uint8Array(bytes);
     if (pending.kind === "frame") {

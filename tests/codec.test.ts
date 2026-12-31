@@ -308,6 +308,7 @@ test("switches the web client to jpeg and decodes it on the canvas", async () =>
       const pixel = canvas.getContext("2d")?.getImageData(40, 40, 1, 1).data;
       return Boolean(pixel && pixel[0] > 220 && pixel[1] < 40 && pixel[2] < 40 && pixel[3] === 255);
     });
+    await page.click("#more");
     await page.click("#probe");
     await page.waitForFunction(() => document.querySelector("#test")?.textContent?.startsWith("test jpeg ") === true);
   } finally {
@@ -353,6 +354,7 @@ test("switches the web client to gif and decodes it on the canvas", async () => 
         green[2] === 0,
       );
     });
+    await page.click("#more");
     await page.click("#probe");
     await page.waitForFunction(() => document.querySelector("#test")?.textContent?.startsWith("test gif ") === true);
   } finally {

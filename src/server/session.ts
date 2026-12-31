@@ -17,6 +17,8 @@ import {
   formatPage,
   formatPages,
   formatPong,
+  formatSelection,
+  formatText,
   formatSession,
   formatShutdown,
   formatSize,
@@ -166,6 +168,7 @@ export class PrpSession {
     private readonly registry: ResumeRegistry,
     private readonly loadDelayMs: number,
     private readonly searchPrefix: string,
+    private readonly selectionLimit: number,
     private readonly onClosed: () => void,
   ) {}
 
@@ -409,6 +412,7 @@ export class PrpSession {
       features.push("darkmode");
       this.darkMode = prefs.get("darkmode") === "on";
     }
+    if (this.offeredFeatures.has("selection")) features.push("selection");
     this.featureList = features;
     if (this.resumeId) {
       this.sessionId = this.resumeId;
@@ -688,6 +692,37 @@ export class PrpSession {
         return;
       }
       await this.view(page, message.width, message.height, message.scale ?? this.scale);
+      return;
+    }
+    if (message.kind === "getselection" || message.kind === "clearselection" || message.kind === "selectall") {
+      if (!this.featureList.includes("selection")) {
+        this.send(formatError("selection is not negotiated"));
+        return;
+      }
+      if (!this.remote) return;
+      const { pageId } = message;
+      try {
+        if (message.kind === "getselection") {
+          const text = await this.remote.selectedText(pageId, this.selectionLimit);
+          if (text === null || Buffer.byteLength(text) > this.selectionLimit) {
+            this.send(formatError("selection too large", pageId));
+          } else if (!text) {
+            this.send(formatText(pageId, 0));
+          } else {
+            const bytes = new TextEncoder().encode(text);
+            this.outbound.pair(formatText(pageId, bytes.length), bytes);
+          }
+          return;
+        }
+        await this.remote.changeSelection(
+          pageId,
+          message.kind === "clearselection" ? "clear" : message.document ? "document" : "all",
+        );
+      } catch {
+        this.send(formatError("selection failed", pageId));
+        return;
+      }
+      await this.emitSnapshot(pageId);
       return;
     }
     if (message.kind === "search" || message.kind === "next" || message.kind === "prev" || message.kind === "clear") {
@@ -1058,7 +1093,7 @@ export class PrpSession {
     let snap: Capture;
     let frame: { header: string; bytes: Uint8Array } | null;
     try {
-      snap = await remote.capture(pageId);
+      snap = await remote.capture(pageId, this.featureList.includes("selection"));
       if (this.closed || !this.pages.has(pageId)) return;
       const rendered = this.partial || this.updates ? this.renderPicture(snap.png) : null;
       if (
@@ -1100,6 +1135,7 @@ export class PrpSession {
     this.send(formatMap(pageId, snap.areas.length));
     for (const area of snap.areas) this.send(formatArea(pageId, area));
     this.send(formatFocus(pageId, snap.focus));
+    if (snap.selectionLength !== undefined) this.send(formatSelection(pageId, snap.selectionLength));
     this.send(formatStatus(pageId, 0, snap.url));
     this.sentViews.set(pageId, this.viewKey(snap));
   }
@@ -1170,6 +1206,7 @@ export class PrpSession {
       snap.canForward,
       size,
       snap.focus,
+      snap.selectionLength,
       snap.url,
       snap.areas.map((area) => [area.id, area.x, area.y, area.w, area.h, area.type, area.href ?? null]),
     ]);

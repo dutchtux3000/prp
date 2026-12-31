@@ -202,6 +202,7 @@ test("the config button opens the settings page", async () => {
       const config = document.querySelector("#config") as HTMLButtonElement | null;
       return Boolean(config && !config.disabled);
     });
+    await page.click("#more");
     await page.click("#config");
     await page.waitForFunction(() => {
       const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;

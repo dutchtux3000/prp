@@ -75,6 +75,18 @@ export function parseClientLine(line: string): ClientMessage {
       return parseType(rest);
     case "KEY":
       return parseKey(rest);
+    case "GETSELECTION":
+      return parsePageOnly("getselection", rest);
+    case "CLEARSELECTION":
+      return parsePageOnly("clearselection", rest);
+    case "SELECTALL": {
+      const tokens = splitTokens(rest);
+      const pageId = pageIdOf(tokens?.[0] ?? "");
+      if (!tokens || pageId === null || (tokens[1] !== undefined && tokens[1] !== "document")) {
+        return invalid("SELECTALL", "invalid SELECTALL");
+      }
+      return { kind: "selectall", pageId, document: tokens[1] === "document" };
+    }
     case "SEARCH":
       return parseSearch(rest);
     case "NEXT":
@@ -156,7 +168,7 @@ function parseStop(rest: string): ClientMessage {
 }
 
 function parsePageOnly(
-  kind: "close" | "back" | "forward" | "reload" | "next" | "prev" | "clear",
+  kind: "close" | "back" | "forward" | "reload" | "next" | "prev" | "clear" | "getselection" | "clearselection",
   rest: string,
 ): ClientMessage {
   const tokens = splitTokens(rest);
@@ -390,6 +402,14 @@ export function parseServerLine(line: string): ServerMessage {
       return parseNoMatch(rest);
     case "CHANGED":
       return parseChanged(rest);
+    case "SELECTION":
+    case "TEXT": {
+      const tokens = splitTokens(rest);
+      const pageId = pageIdOf(tokens?.[0] ?? "");
+      const length = parseUint(tokens?.[1] ?? "");
+      if (pageId === null || length === null) return invalidServer(command, `invalid ${command}`);
+      return { kind: command === "TEXT" ? "text" : "selection", pageId, length };
+    }
     case "FOCUS":
       return parseFocus(rest);
     case "DOWNLOAD":

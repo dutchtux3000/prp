@@ -44,6 +44,7 @@ export type ServerOptions = {
   handshakeTimeoutMs?: number;
   resumeTtlMs?: number;
   loadDelayMs?: number;
+  selectionLimit?: number;
   searchEngine?: string;
   trustedProxy?: string;
   publicOrigin?: string;
@@ -148,6 +149,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
     searchEngine: search,
     zoom: options.renderZoom === true ? "render" : "css",
   };
+  const selectionLimit = options.selectionLimit ?? Number(process.env.PRP_SELECTION_LIMIT ?? 1_048_576);
+  if (!Number.isSafeInteger(selectionLimit) || selectionLimit < 1) throw new Error("Invalid selection byte limit");
   const pool = options.pool ?? new BrowserPool(options.renderZoom === true);
   const ownsPool = options.pool === undefined;
   if (ownsPool) await pool.start();
@@ -269,6 +272,7 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           registry,
           loadDelayMs,
           search,
+          selectionLimit,
           () => {
             sessions.delete(session);
           },

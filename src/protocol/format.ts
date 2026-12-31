@@ -88,6 +88,14 @@ export function formatChanged(pageId: number): string {
   return line("CHANGED", [pageId]);
 }
 
+export function formatSelection(pageId: number, length: number): string {
+  return line("SELECTION", [pageId, length]);
+}
+
+export function formatText(pageId: number, length: number): string {
+  return line("TEXT", [pageId, length]);
+}
+
 export function formatFocus(pageId: number, areaId: number | "none"): string {
   return line("FOCUS", [pageId, areaId]);
 }

@@ -56,6 +56,9 @@ export type ClientMessage =
     }
   | { kind: "type"; pageId: number; text: string }
   | { kind: "key"; pageId: number; name: string; modifiers: Modifier[] }
+  | { kind: "getselection"; pageId: number }
+  | { kind: "clearselection"; pageId: number }
+  | { kind: "selectall"; pageId: number; document: boolean }
   | { kind: "search"; pageId: number; query: string }
   | { kind: "next"; pageId: number }
   | { kind: "prev"; pageId: number }
@@ -124,6 +127,8 @@ export type ServerMessage =
   | { kind: "match"; pageId: number; index: number; total: number }
   | { kind: "nomatch"; pageId: number }
   | { kind: "changed"; pageId: number }
+  | { kind: "selection"; pageId: number; length: number }
+  | { kind: "text"; pageId: number; length: number }
   | { kind: "focus"; pageId: number; areaId: number | "none" }
   | {
       kind: "download";
@@ -153,6 +158,7 @@ export type InboundEvent =
       y?: number;
       bytes: Uint8Array<ArrayBuffer>;
     }
+  | { type: "text"; pageId: number; text: string }
   | { type: "test"; format: string; width: number; height: number; bytes: Uint8Array<ArrayBuffer> }
   | { type: "map"; pageId: number; areas: Area[] }
   | { type: "protocol-error"; reason: string };

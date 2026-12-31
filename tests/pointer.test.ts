@@ -134,8 +134,8 @@ test("the web client drags, double-clicks, and sends a modified key", async () =
       const focus = document.querySelector("#focus")?.textContent ?? "";
       return focus !== "focus none" && document.activeElement?.id === "key-capture";
     });
-    await page.keyboard.press("Control+a");
-    await page.waitForFunction(() => document.querySelector("#title")?.textContent === "key:a:ctrl");
+    await page.keyboard.press("Control+b");
+    await page.waitForFunction(() => document.querySelector("#title")?.textContent === "key:b:ctrl");
     await page.keyboard.press("Shift+Enter");
     await page.waitForFunction(() => document.querySelector("#title")?.textContent === "key:Enter:shift");
     await page.keyboard.press("Space");

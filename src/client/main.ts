@@ -22,7 +22,7 @@ let popupText = "allow";
 let showMap = false;
 let darkMode = false;
 let clientLevel: 1 | 2 = 2;
-const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload auth resume darkmode";
+const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload auth resume darkmode selection";
 let pendingView = false;
 const rememberedViews = new Map<number, { width: number; height: number }>();
 
@@ -45,6 +45,12 @@ const forwardButton = requiredElement<HTMLButtonElement>("#forward");
 const reloadButton = requiredElement<HTMLButtonElement>("#reload");
 const stopButton = requiredElement<HTMLButtonElement>("#stop");
 const goButton = requiredElement<HTMLButtonElement>("#go");
+const actions = requiredElement<HTMLElement>("#actions");
+const selectionActions = requiredElement<HTMLElement>("#selection-actions");
+const copyButton = requiredElement<HTMLButtonElement>("#copy");
+const clearSelection = requiredElement<HTMLButtonElement>("#clear-selection");
+const manualCopy = requiredElement<HTMLDialogElement>("#manual-copy");
+const copyText = requiredElement<HTMLTextAreaElement>("#copy-text");
 const testsButton = requiredElement<HTMLButtonElement>("#tests");
 const configButton = requiredElement<HTMLButtonElement>("#config");
 const aboutButton = requiredElement<HTMLButtonElement>("#about");
@@ -150,6 +156,7 @@ type PageView = {
   contentWidth: number;
   contentHeight: number;
   textFocus: boolean;
+  selectionLength: number;
   focusId: number | "none";
   mapCount: number;
   areas: Area[];
@@ -188,6 +195,7 @@ function ensurePage(id: number): PageView {
     contentWidth: width,
     contentHeight: height,
     textFocus: false,
+    selectionLength: 0,
     focusId: "none",
     mapCount: 0,
     areas: [],
@@ -278,6 +286,7 @@ function selectPage(id: number): void {
   const page = pages.get(id);
   if (!page) return;
   activeId = id;
+  syncSelection();
   applyPage(page);
   showFind(page);
   renderTabs();
@@ -399,6 +408,44 @@ function applyHistory(): void {
   forwardButton.disabled = !ready || !canForward;
 }
 
+let pendingCopy: number | null = null;
+
+function syncSelection(): void {
+  selectionActions.hidden = !ready || !features.has("selection");
+  const selected = !!currentPage()?.selectionLength;
+  copyButton.disabled = !selected || pendingCopy !== null;
+  clearSelection.disabled = !selected;
+}
+
+function requestCopy(): void {
+  // A shortcut can arrive before the snapshot for a drag or Select all.
+  if (selectionActions.hidden || pendingCopy !== null || !currentPage()) return;
+  pendingCopy = activeId;
+  syncSelection();
+  sendLine(`GETSELECTION ${activeId}`);
+}
+
+async function copySelection(pageId: number, text: string): Promise<void> {
+  if (pendingCopy !== pageId) return;
+  pendingCopy = null;
+  syncSelection();
+  if (pageId !== activeId || !ready || !pages.has(pageId)) return;
+  if (!text) {
+    setStatus("Nothing selected");
+    return;
+  }
+  const source = socket;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (socket === source && ready && pageId === activeId) setStatus("Copied");
+  } catch {
+    if (socket !== source || !ready || pageId !== activeId) return;
+    copyText.value = text;
+    manualCopy.showModal();
+    copyText.select();
+  }
+}
+
 function syncFind(): void {
   const on = ready && features.has("search");
   queryInput.disabled = !on;
@@ -447,6 +494,11 @@ function submitAuth(): void {
 
 function setReady(value: boolean): void {
   ready = value;
+  if (!ready) {
+    pendingCopy = null;
+    manualCopy.close();
+  }
+  syncSelection();
   goButton.disabled = !value;
   testsButton.disabled = !value;
   configButton.disabled = !value;
@@ -1338,6 +1390,14 @@ function onServerMessage(message: ServerMessage): void {
       }
       break;
     }
+    case "selection": {
+      const page = pages.get(message.pageId);
+      if (page && features.has("selection")) {
+        page.selectionLength = message.length;
+        if (message.pageId === activeId) syncSelection();
+      }
+      break;
+    }
     case "focus": {
       const page = pages.get(message.pageId);
       if (!page) break;
@@ -1363,6 +1423,10 @@ function onServerMessage(message: ServerMessage): void {
       setStatus(`shutdown ${message.reason}`.trim());
       break;
     case "error":
+      if (pendingCopy !== null && (message.pageId === undefined || message.pageId === pendingCopy)) {
+        pendingCopy = null;
+        syncSelection();
+      }
       if (message.text === "resume failed") {
         sessionId = "";
         features.delete("resume");
@@ -1392,6 +1456,7 @@ function onServerMessage(message: ServerMessage): void {
 }
 
 async function onInbound(event: InboundEvent): Promise<void> {
+  if (event.type === "text") return copySelection(event.pageId, event.text);
   if (event.type === "message") {
     onServerMessage(event.message);
     return;
@@ -1428,6 +1493,8 @@ async function onInbound(event: InboundEvent): Promise<void> {
     }
     return;
   }
+  pendingCopy = null;
+  syncSelection();
   setStatus(event.reason);
 }
 
@@ -1563,6 +1630,46 @@ authDialog.addEventListener("cancel", (event) => {
   answerChallenge();
 });
 authCancel.addEventListener("click", () => answerChallenge());
+
+actions.addEventListener("click", (event) => {
+  if (!(event.target instanceof HTMLButtonElement)) return;
+  actions.hidePopover();
+  if (selectionActions.contains(event.target)) (textFocus ? keyCapture : screen).focus({ preventScroll: true });
+});
+manualCopy.addEventListener("close", () => {
+  copyText.value = "";
+});
+copyButton.addEventListener("click", requestCopy);
+clearSelection.addEventListener("click", () => sendLine(`CLEARSELECTION ${activeId}`));
+requiredElement("#select-all").addEventListener("click", () => sendLine(`SELECTALL ${activeId}`));
+requiredElement("#select-document").addEventListener("click", () => sendLine(`SELECTALL ${activeId} document`));
+
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (
+      selectionActions.hidden ||
+      event.isComposing ||
+      event.altKey ||
+      event.shiftKey ||
+      actions.matches(":popover-open") ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    if (event.target !== screen && event.target !== keyCapture && event.target !== document.body) return;
+    const key = event.key.toLowerCase();
+    if (event.ctrlKey || event.metaKey) {
+      if (key === "a") sendLine(`SELECTALL ${activeId}`);
+      else if (key === "c") requestCopy();
+      else return;
+    } else if (key === "escape" && !clearSelection.disabled) {
+      sendLine(`CLEARSELECTION ${activeId}`);
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  },
+  true,
+);
 
 let composing = false;
 keyCapture.addEventListener("compositionstart", () => {
@@ -1761,6 +1868,7 @@ screen.addEventListener("mousedown", (event) => {
   const button = protocolButton(event.button);
   if (button === null) return;
   event.preventDefault();
+  screen.focus({ preventScroll: true });
   const point = mapPoint(event);
   if (!point) return;
   if (clientLevel === 1) {

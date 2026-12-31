@@ -10,7 +10,7 @@ date: 2026-12-26
 
 ### Abstract
 
-This document specifies the Page Render Protocol (PRP), a simple line-oriented protocol carried over WebSocket. PRP allows a client to control and receive a rendered view of one or more web pages hosted in a remote browser. Images are transferred as binary WebSocket frames; all control information uses space-separated text lines. The protocol is designed to be easy to implement on constrained clients while remaining extensible through features and preferences.
+This document specifies the Page Render Protocol (PRP), a simple line-oriented protocol carried over WebSocket. PRP allows a client to control and receive a rendered view of one or more web pages hosted in a remote browser. Images and requested selection text are transferred as binary WebSocket frames. Control information uses space-separated text lines. The protocol is designed to be easy to implement on constrained clients while remaining extensible through features and preferences.
 
 ### Status of This Memo
 
@@ -24,7 +24,7 @@ PRP provides a remote-browser session in which:
 - Each page has its own viewport size.
 - The client sets the scroll position and receives only the visible portion of each page. A snapshot reports the scroll position the browser is showing.
 - Image format, color depth, update behaviour, and other options are negotiated.
-- Binary transfers (images) use WebSocket binary frames. Downloads and uploads use HTTP(S) streams whose lifetime is tied to the WebSocket session.
+- Binary transfers (images and selection text) use WebSocket binary frames. Downloads and uploads use HTTP(S) streams whose lifetime is tied to the WebSocket session.
 - A client may implement Level 1, and it may add any part of Level 2. Both are version 1. Section 6.6 defines them.
 
 ### 2. Terminology
@@ -42,8 +42,8 @@ PRP uses a single WebSocket connection per session. See section 22 for endpoint 
 
 - Senders MUST send exactly one UTF-8 line per text message, terminated by LF (`\n`, 0x0A).
 - Receivers also accept CRLF, a single trailing CR, or no terminator for compatibility. After removing that optional ending, receivers MUST reject any remaining CR or LF. A message cannot contain multiple commands.
-- Binary frames carry image data.
-- A binary frame always immediately follows the `FRAME` (or `TEST`) line that describes it and contains exactly the number of bytes stated in that line.
+- Binary frames carry image data or requested UTF-8 selection text.
+- A binary frame always immediately follows the `FRAME`, `TEST`, or nonempty `TEXT` line that describes it and contains exactly the number of bytes stated in that line.
 - WebSocket message boundaries define the end of each binary transfer.
 
 ### 4. Message Format
@@ -123,6 +123,7 @@ Features are short tokens. Both sides advertise support; only the intersection i
 | `multipage`| Multiple pages                               |
 | `partial`  | Partial frame updates                        |
 | `resume`   | Session resumption                           |
+| `selection` | Read, clear or select all text               |
 | `search`   | In-page search                               |
 | `updates`  | Server-initiated change notifications        |
 | `newpage`  | Control of new tabs/windows                  |
@@ -175,7 +176,7 @@ Level 1 and Level 2 are client profiles for version 1. The level has no token on
 
 **Level 1** is one page, shown as a picture of the viewport.
 
-The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `multipage`, `partial`, `resume`, `search`, `updates`, `newpage`, `auth`, `darkmode`, and `upload`. With `newpage` not negotiated, the server closes a tab or window the browser opens, and the session keeps a single page.
+The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `multipage`, `partial`, `resume`, `search`, `selection`, `updates`, `newpage`, `auth`, `darkmode`, and `upload`. With `newpage` not negotiated, the server closes a tab or window the browser opens, and the session keeps a single page.
 
 `partial` is not negotiated, so every snapshot carries a full `FRAME` of the viewport. The snapshot also carries `TITLE`, `HISTORY`, `FOCUS`, and `STATUS`. It carries `SIZE` when `scroll` is negotiated. The server sends `MAP` and the `AREA` lines that follow it. A Level 1 client ignores `MAP` and `AREA`.
 
@@ -227,6 +228,7 @@ READY
 
 - More than one page: feature `multipage`, the commands `NEWPAGE`, `CLOSE`, and `LIST`, the replies `PAGES` and `PAGE`.
 - Browser popups: feature `newpage` and `PREFER newpage` with `allow`, `block`, or `samepage`. Section 7 defines how the two features interact.
+- Text selection uses feature `selection`, commands `GETSELECTION`, `CLEARSELECTION`, and `SELECTALL`, and replies `SELECTION` and `TEXT`.
 - In-page find: feature `search`, the commands `SEARCH`, `NEXT`, `PREV`, and `CLEAR`, and the replies `MATCH` and `NOMATCH`.
 - A notice that the page changed: feature `updates` and the line `CHANGED`.
 - A picture of only the changed rectangle: feature `partial`, and `FRAME` with `x y`.
@@ -469,6 +471,33 @@ NOMATCH page_id
 - Without negotiated `search`, these commands send `ERROR search is not negotiated`.
 - An unknown page id sends `ERROR unknown page`.
 
+#### 12.1. Text selection
+
+The optional Level 2 feature `selection` is negotiated independently of `search`, `multipage`, and `updates`. Each page keeps its own selection. The server never accesses the client's clipboard.
+
+**Client → Server**
+
+```
+GETSELECTION page_id
+CLEARSELECTION page_id
+SELECTALL page_id [document]
+```
+
+**Server → Client**
+
+```
+SELECTION page_id bytes
+TEXT page_id bytes
+```
+
+- Every negotiated snapshot includes `SELECTION` after `FOCUS` and before `STATUS`, even when there is no image. It reports the UTF-8 byte count of the selected plain text, or 0 for no readable selection. No payload follows this notice. Pointer gestures and search matches use the same selection.
+- `GETSELECTION` reads the current selection when the command runs. It sends `TEXT` without changing the selection or taking a snapshot. The length can differ from the last notice. A positive length requires exactly one immediately following binary WebSocket message of that many UTF-8 bytes. Preserve whitespace, including tabs and line breaks. `TEXT page_id 0` is complete by itself.
+- A focused text field or textarea supplies the selected part of its value. Password selections MUST report zero bytes and MUST NOT return password contents. Document selections use the browser's plain text representation.
+- `CLEARSELECTION` collapses the selection, preserving focus, scroll position and any active search query. `NEXT` and `PREV` can still continue the search. Search's `CLEAR` retains its existing meaning.
+- `SELECTALL` selects the contents of the focused text field, textarea or editable region, otherwise the selectable document text including off-screen content. `SELECTALL page_id document` selects document text even when an editor has focus. Both forms and `CLEARSELECTION` send a fresh snapshot.
+- Without negotiation these commands send `ERROR selection is not negotiated`. An unknown page sends `ERROR unknown page`. If retrieval exceeds the server limit, send `ERROR page_id selection too large` without truncation or a binary message. A browser operation that fails sends `ERROR page_id selection failed`.
+- Clients should write to their local clipboard only for a user-requested copy on the corresponding page. Avoid recording payload contents in traffic logs.
+
 ### 13. Refresh and updates
 
 **Refresh (base protocol)**
@@ -671,6 +700,7 @@ These values describe the reference implementation. Other servers can have diffe
 | Open pages | Up to 8 simultaneously. A page id can exceed 7 after pages close. |
 | Handshake | 10 seconds by default to complete the offer. Send `READY` without waiting for `SESSION`. |
 | WebSocket idle timeout | 120 seconds. For long idle periods a client can send a PRP `PING` every 60 seconds and handle `PONG`. |
+| Selected text per retrieval | 1 MiB by default, configurable in bytes with `PRP_SELECTION_LIMIT`. |
 | Incoming WebSocket payload | 1 MiB at the server. This limit does not bound image sizes received by the client. |
 | Incoming control line | 65,536 UTF-16 code units after UTF-8 decoding, including the line ending. The wire encoding is UTF-8. |
 | Document navigation | 15-second navigation timer, suspended during a pending Basic challenge. `STOP` ends that timer and the settling delay for that page. With updates off, allow an additional settling delay after document load (default 2 seconds). |
@@ -705,7 +735,7 @@ Use `PREFER` to change settings while connected (section 6.4). The server ignore
 Use complete WebSocket messages, reassembling transport fragments if the library exposes them. Maintain one ordered receiver per socket.
 
 1. For a text message, apply section 3 and split only the fixed fields. Preserve the remaining text, including spaces, for fields such as titles, queries and realms. `TITLE 0` clears the title. A bare `FEATURES` means no negotiated features.
-2. On `FRAME` or `TEST`, save the header. The very next message must be binary with exactly the declared byte count. Check dimensions, lengths and local memory limits before allocating. Verify decoded dimensions against the header. A `TEST` image never replaces a page.
+2. On `FRAME`, `TEST` or a positive-length `TEXT`, save the header. The very next message must be binary with exactly the declared byte count. Check dimensions, lengths and local memory limits before allocating. Verify decoded dimensions against the header. A `TEST` image never replaces a page.
 3. On `MAP`, collect exactly the indicated number of `AREA` lines for that page, then replace its previous map. Zero clears it immediately. Level 1 can discard those lines. Apply the same counting rule to `PAGES` and `PAGE`. A standalone `PAGE` adds a page.
 4. Keep processing incoming messages while a command is pending. In particular, answer `AUTHREQ` before waiting for navigation to finish, and send `STOP` to end a load that is still running. Reply to a received PRP `PING` with `PONG` even if the client never initiates a ping.
 
@@ -715,7 +745,7 @@ If a binary payload is missing, unexpected or the wrong length, discard the pend
 
 - Track each page by id, including its URL, title, history, viewport, focus, scroll target and last complete picture. Decode and apply images in receive order per page. A late decode must not overwrite a newer image.
 - A full frame replaces the picture. A patch at `(x, y)` replaces only that rectangle. Check that the entire rectangle fits before drawing. Continue updating background pages. Preserve the picture when a snapshot omits `FRAME`.
-- The reference snapshot order is `TITLE`, `HISTORY`, optional `SIZE`, image messages if any, `MAP` and its areas, `FOCUS`, then `STATUS` with loading 0. Keep reading after `FRAME`. Several commands have no snapshot or acknowledgement.
+- The reference snapshot order is `TITLE`, `HISTORY`, optional `SIZE`, image messages if any, `MAP` and its areas, `FOCUS`, optional `SELECTION`, then `STATUS` with loading 0. Keep reading after `FRAME`. Several commands have no snapshot or acknowledgement.
 - For a scaled display, subtract the displayed image's top-left position from the pointer position. Multiply each coordinate by the corresponding viewport dimension divided by the displayed image dimension and round down. Exclude letterboxing. Do not apply session zoom a second time.
 - `SCROLL` takes absolute offsets. The reference server clamps them to the document bounds. When `SIZE` includes `scroll_x` and `scroll_y`, those offsets are the position shown in that snapshot. Apply them locally and do not send them back as `SCROLL`. A `SIZE` line without offsets leaves the last local position in place, except when the new content size clamps it.
 - Treat session ids and transfer URLs as secrets. Resolve relative transfers against the PRP HTTP(S) origin, independent of the page being viewed. Keep the socket open until the HTTP transfer finishes.
@@ -964,6 +994,7 @@ Use this checklist for interoperability testing. Record the server version, offe
 - [ ] **Pointer and map** — Replace maps on receipt, clear them on `MAP 0 0` and verify a drag sends `DOWN`, `MOUSE`, `UP` without an extra `CLICK`.
 - [ ] **Multipage and popups** — With `multipage` and no `newpage`, open a page, list both ids, close one and verify the replacement list. Check the applicable popup rows in section 7 using `/tests/popup`.
 - [ ] **Partial images** — Run section 26.2. Verify unchanged pixels survive the patch. On an unchanged `REFRESH`, preserve the picture even without a frame. `REFRESH page_id full` replaces that picture with one full viewport frame and does not send `CHANGED`.
+- [ ] **Selection** — On `/tests/search`, double-click alpha, expect `SELECTION 0 5`, then request `GETSELECTION 0`. Expect `TEXT 0 5` and the five bytes of `alpha`. After `CLEARSELECTION 0`, expect `SELECTION 0 0` and verify a read sends no binary message. Try `SELECTALL 0 document` to include off-screen text.
 - [ ] **Search** — On `/tests/search`, send `SEARCH 0 alpha` and expect `MATCH 0 1 3`. Verify wraparound with `PREV 0`, then clear with `CLEAR 0`.
 - [ ] **Updates** — With `PREFER updates on`, activate the button on `/tests/updates`. Verify `CHANGED 0` precedes the spontaneous snapshot.
 - [ ] **Authentication** — Test success, wrong password and cancellation on `/tests/auth`. Check that the resulting page appears even with updates off.

@@ -606,6 +606,7 @@ test("opens a listed test page from the tests button", async () => {
       const tests = document.querySelector("#tests") as HTMLButtonElement | null;
       return Boolean(tests && !tests.disabled);
     });
+    await page.click("#more");
     await page.click("#tests");
     await page.waitForFunction(() => {
       const canvas = document.querySelector("#screen") as HTMLCanvasElement | null;
@@ -766,6 +767,7 @@ test("draws map boxes and uses a hand on links and a caret on fields", async () 
     await page.click("#settings-open");
     await page.check("#show-map");
     await page.click("#settings-apply");
+    await page.click("#more");
     await page.click("#tests");
     await page.waitForFunction(() => {
       const box = document.querySelector("#map-overlay [data-type='a']") as HTMLElement | null;

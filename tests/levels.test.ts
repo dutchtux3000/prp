@@ -232,7 +232,7 @@ test("the web client switches level and the server follows that level", async ()
         go &&
         !go.disabled &&
         document.querySelector("#status")?.textContent === "ready" &&
-        lines.includes("FEATURES scroll multipage newpage search updates partial upload auth resume darkmode"),
+        lines.includes("FEATURES scroll multipage newpage search updates partial upload auth resume darkmode selection"),
       );
     });
     const level2Lines = await page.locator('#network-log li[data-dir="out"] .body').allTextContents();
