@@ -179,6 +179,8 @@ test("composites a partial frame on the displayed canvas", async () => {
       }).observe(status, { childList: true, characterData: true, subtree: true });
     });
     await page.click("#settings-open");
+    expect(await page.inputValue("#update-boxes")).toBe("0");
+    await page.selectOption("#update-boxes", "5");
     await page.selectOption("#updates", "on");
     await page.click("#settings-apply");
     await page.waitForFunction(() => {
@@ -217,6 +219,19 @@ test("composites a partial frame on the displayed canvas", async () => {
         document.querySelector("#changed")?.textContent === "changed"
       );
     });
+    const boxes = page.locator(".update-box");
+    expect(await boxes.count()).toBeGreaterThan(1);
+    expect(await boxes.last().boundingBox()).toEqual({ x: box.x, y: box.y, width: 80, height: 80 });
+    expect(await boxes.last().evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+    await page.click("#settings-open");
+    await page.selectOption("#update-boxes", "1");
+    await page.click("#settings-apply");
+    expect(await boxes.count()).toBe(1);
+    expect(await boxes.last().evaluate((el) => el.clientWidth)).toBe(80);
+    await page.click("#settings-open");
+    await page.selectOption("#update-boxes", "0");
+    await page.click("#settings-apply");
+    expect(await boxes.count()).toBe(0);
   } finally {
     await browser.close();
   }

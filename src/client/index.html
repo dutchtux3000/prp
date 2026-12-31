@@ -60,6 +60,7 @@
       <div id="viewport">
         <div id="screen-frame">
           <canvas id="screen" tabindex="0" width="1024" height="768"></canvas>
+          <div id="update-overlay" aria-hidden="true" hidden></div>
           <div id="map-overlay" hidden></div>
         </div>
         <div
@@ -133,6 +134,20 @@
           <input id="view-height" type="number" inputmode="numeric" min="1" max="1080" step="1" value="768" disabled />
           <label for="view-scale">Zoom</label>
           <input id="view-scale" type="number" inputmode="decimal" min="0" max="4" step="any" value="1" disabled />
+          <label for="update-boxes">Recent update boxes</label>
+          <select id="update-boxes" disabled>
+            <option value="0" selected>Off</option>
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+            <option value="6">6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+          </select>
         </section>
         <section>
           <h3>Picture</h3>
@@ -187,7 +202,7 @@
           <input id="show-map" type="checkbox" disabled />
         </section>
         <p id="settings-note">
-          Picture, updates, and popups apply when the session reconnects. Viewport, dark mode, and map boxes apply immediately.
+          Picture, updates, and popups apply when the session reconnects. Viewport, dark mode, and both box settings apply immediately.
         </p>
         <div class="actions">
           <button id="settings-cancel" type="button">Cancel</button>

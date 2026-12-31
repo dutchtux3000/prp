@@ -181,11 +181,19 @@ canvas {
   user-select: none;
 }
 
+#update-overlay,
 #map-overlay {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+.update-box {
+  position: absolute;
+  box-shadow:
+    inset 0 0 0 2px #00e5ff,
+    inset 0 0 0 3px #003344;
 }
 
 .map-box {

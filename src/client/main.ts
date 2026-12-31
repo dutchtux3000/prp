@@ -22,6 +22,7 @@ let ditherText = "n";
 let updatesText = "off";
 let popupText = "allow";
 let showMap = false;
+let updateBoxCount = 0;
 let darkMode = false;
 let clientLevel: 1 | 2 = 2;
 const LEVEL2_FEATURES = "scroll multipage newpage search updates partial upload auth resume darkmode selection";
@@ -35,6 +36,8 @@ function requiredElement<T extends HTMLElement>(selector: string): T {
 }
 
 const screen = requiredElement<HTMLCanvasElement>("#screen");
+const updateOverlay = requiredElement<HTMLElement>("#update-overlay");
+const updateBoxesSelect = requiredElement<HTMLSelectElement>("#update-boxes");
 const mapOverlay = requiredElement<HTMLElement>("#map-overlay");
 const scrollY = requiredElement<HTMLElement>("#scroll-y");
 const scrollX = requiredElement<HTMLElement>("#scroll-x");
@@ -171,6 +174,7 @@ type PageView = {
   selectionLength: number;
   focusId: number | "none";
   mapCount: number;
+  recentFrames: { x: number; y: number; width: number; height: number }[];
   areas: Area[];
   findQuery: string | null;
   findLabel: string;
@@ -212,6 +216,7 @@ function ensurePage(id: number): PageView {
     selectionLength: 0,
     focusId: "none",
     mapCount: 0,
+    recentFrames: [],
     areas: [],
     findQuery: null,
     findLabel: "",
@@ -286,6 +291,7 @@ function applyPage(page: PageView): void {
   fitDisplay(page);
   if (page.frameSize) blit(page.backing);
   renderScrollbars(page);
+  renderUpdateOverlay(page);
   renderMapOverlay(page);
   syncViewForm(page, true);
   syncStop();
@@ -549,6 +555,7 @@ function setReady(value: boolean): void {
   viewHeightInput.disabled = !value;
   viewScaleInput.disabled = !value;
   darkModeInput.disabled = !value || !features.has("darkmode");
+  updateBoxesSelect.disabled = !value;
   showMapInput.disabled = !value || clientLevel !== 2;
   formatSelect.disabled = !value || !formats.size;
   qualityInput.disabled = !value;
@@ -970,6 +977,23 @@ function cursorFor(area: Area | null): string {
   return "crosshair";
 }
 
+function renderUpdateOverlay(page: PageView | null): void {
+  updateOverlay.replaceChildren();
+  updateOverlay.hidden = !page || !updateBoxCount;
+  if (!page || !updateBoxCount) return;
+  const frames = page.recentFrames.slice(-updateBoxCount);
+  for (const [index, frame] of frames.entries()) {
+    const box = document.createElement("div");
+    box.className = "update-box";
+    box.style.left = `${frame.x * DISPLAY_SCALE}px`;
+    box.style.top = `${frame.y * DISPLAY_SCALE}px`;
+    box.style.width = `${frame.width * DISPLAY_SCALE}px`;
+    box.style.height = `${frame.height * DISPLAY_SCALE}px`;
+    box.style.opacity = String(1 - (0.7 * (frames.length - 1 - index)) / Math.max(1, updateBoxCount - 1));
+    updateOverlay.append(box);
+  }
+}
+
 function renderMapOverlay(page: PageView | null): void {
   mapOverlay.replaceChildren();
   if (clientLevel !== 2 || !showMap || !page) {
@@ -1007,7 +1031,7 @@ function syncLevelFields(level: 1 | 2): void {
   settingsAppearance.hidden = !advanced;
   settingsMap.hidden = !advanced;
   settingsNote.textContent = advanced
-    ? "Picture, updates, and popups apply when the session reconnects. Viewport, dark mode, and map boxes apply immediately."
+    ? "Picture, updates, and popups apply when the session reconnects. Viewport, dark mode, and both box settings apply immediately."
     : "Picture applies when the session reconnects. Viewport applies immediately.";
 }
 
@@ -1098,6 +1122,7 @@ function fillSettingsForm(): void {
   newpageSelect.value = popupText;
   darkModeInput.checked = darkMode;
   showMapInput.checked = showMap;
+  updateBoxesSelect.value = String(updateBoxCount);
   levelSelect.value = String(clientLevel);
   syncDither();
   syncLevelFields(clientLevel);
@@ -1157,6 +1182,7 @@ function applySettings(): void {
   const darkModeChanged = level === 2 && darkMode !== darkModeInput.checked;
   darkMode = darkModeInput.checked;
   showMap = maps;
+  updateBoxCount = Number(updateBoxesSelect.value);
   clientLevel = level;
   viewWidth = width;
   viewHeight = height;
@@ -1169,6 +1195,7 @@ function applySettings(): void {
   }
   settingsDialog.close();
   applyLevelChrome();
+  renderUpdateOverlay(page);
   renderMapOverlay(currentPage());
   if (prefsChanged || levelChanged) {
     pendingView = viewChanged;
@@ -1242,6 +1269,7 @@ async function paintFrame(
         return;
       }
     } else {
+      if (page.backing.width !== width || page.backing.height !== height) page.recentFrames.length = 0;
       page.backing.width = width;
       page.backing.height = height;
       page.frameSize = { width, height };
@@ -1251,7 +1279,12 @@ async function paintFrame(
     if (!context) return;
     context.imageSmoothingEnabled = false;
     context.drawImage(bitmap, origin?.x ?? 0, origin?.y ?? 0);
-    if (page.id === activeId) blit(page.backing);
+    page.recentFrames.push({ x: origin?.x ?? 0, y: origin?.y ?? 0, width, height });
+    if (page.recentFrames.length > 10) page.recentFrames.shift();
+    if (page.id === activeId) {
+      blit(page.backing);
+      if (updateBoxCount) renderUpdateOverlay(page);
+    }
   } finally {
     bitmap.close();
   }
@@ -1596,6 +1629,7 @@ function resetConnection(): void {
   activeId = 0;
   fitDisplay(null);
   renderScrollbars(null);
+  renderUpdateOverlay(null);
   renderMapOverlay(null);
   features.clear();
   formats.clear();
