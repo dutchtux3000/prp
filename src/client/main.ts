@@ -161,6 +161,8 @@ type PageView = {
   scrollX: number;
   scrollY: number;
   sentScroll: string;
+  wheelX: number;
+  wheelY: number;
   viewWidth: number;
   viewHeight: number;
   contentWidth: number;
@@ -200,6 +202,8 @@ function ensurePage(id: number): PageView {
     scrollX: 0,
     scrollY: 0,
     sentScroll: "",
+    wheelX: 0,
+    wheelY: 0,
     viewWidth: width,
     viewHeight: height,
     contentWidth: width,
@@ -813,9 +817,13 @@ function renderScrollbars(page: PageView | null): void {
   if (page && maxY > 0) placeThumb(page, "y");
 }
 
+function absoluteScrollLine(page: PageView): string {
+  return `SCROLL ${page.id} ${Math.round(page.scrollX)} ${Math.round(page.scrollY)} -1 -1`;
+}
+
 function commitScroll(page: PageView): void {
   if (!ready || !features.has("scroll") || page.id !== activeId) return;
-  const line = `SCROLL ${page.id} ${Math.round(page.scrollX)} ${Math.round(page.scrollY)}`;
+  const line = absoluteScrollLine(page);
   if (line === page.sentScroll) return;
   page.sentScroll = line;
   sendLine(line);
@@ -834,6 +842,7 @@ function resetScroll(page: PageView): void {
   page.scrollX = 0;
   page.scrollY = 0;
   page.sentScroll = "";
+  page.wheelX = page.wheelY = 0;
   if (page.id === activeId) renderScrollbars(page);
 }
 
@@ -902,7 +911,21 @@ function onWheel(event: WheelEvent): void {
   if (!page) return;
   event.preventDefault();
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? page.viewHeight : 1;
-  setScroll(page, page.scrollX + event.deltaX * unit, page.scrollY + event.deltaY * unit, true);
+  if (event.currentTarget !== screen) {
+    setScroll(page, page.scrollX + event.deltaX * unit, page.scrollY + event.deltaY * unit, true);
+    return;
+  }
+  const point = mapPoint(event, true);
+  if (!point) return;
+  // Preserve fractional trackpad movement without clamping to document bounds.
+  page.wheelX += event.deltaX * unit;
+  page.wheelY += event.deltaY * unit;
+  const dx = Math.trunc(page.wheelX);
+  const dy = Math.trunc(page.wheelY);
+  if (!dx && !dy) return;
+  page.wheelX -= dx;
+  page.wheelY -= dy;
+  sendLine(`SCROLL ${page.id} ${dx} ${dy} ${point.x} ${point.y}`);
 }
 
 function fitDisplay(page: PageView | null): void {
@@ -1420,7 +1443,7 @@ function onServerMessage(message: ServerMessage): void {
       setScroll(page, page.scrollX, page.scrollY, false);
       if (reported) {
         // The picture already shows this position. Echoing SCROLL would move the page again.
-        page.sentScroll = `SCROLL ${page.id} ${Math.round(page.scrollX)} ${Math.round(page.scrollY)}`;
+        page.sentScroll = absoluteScrollLine(page);
       } else if (Math.round(page.scrollX) !== beforeX || Math.round(page.scrollY) !== beforeY) {
         commitScroll(page);
       }

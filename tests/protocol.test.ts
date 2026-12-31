@@ -380,3 +380,25 @@ test("dialog text preserves spaces, line breaks, Unicode and literal escapes", (
     expect(parseClientLine("DIALOGREPLY " + tail).kind).toBe("invalid");
   }
 });
+
+test("SCROLL requires a viewport point or the absolute sentinel", () => {
+  expect(parseClientLine("SCROLL 0 12 34 -1 -1")).toEqual({
+    kind: "scroll",
+    pageId: 0,
+    x: 12,
+    y: 34,
+    mouseX: -1,
+    mouseY: -1,
+  });
+  expect(parseClientLine("SCROLL 1 -12 -34 0 0")).toEqual({
+    kind: "scroll",
+    pageId: 1,
+    x: -12,
+    y: -34,
+    mouseX: 0,
+    mouseY: 0,
+  });
+  for (const suffix of ["", " 1", " -1 0", " 0 -1", " -2 -2", " x 1"]) {
+    expect(parseClientLine("SCROLL 0 0 80" + suffix)).toMatchObject({ kind: "invalid" });
+  }
+});

@@ -25,7 +25,7 @@ export type ClientMessage =
   | { kind: "reload"; pageId: number }
   | { kind: "stop"; pageId: number }
   | { kind: "view"; pageId: number; width: number; height: number; scale?: number }
-  | { kind: "scroll"; pageId: number; x: number; y: number }
+  | { kind: "scroll"; pageId: number; x: number; y: number; mouseX: number; mouseY: number }
   | { kind: "mouse"; pageId: number; x: number; y: number; modifiers: Modifier[] }
   | {
       kind: "down";

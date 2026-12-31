@@ -211,7 +211,7 @@ test("the web client switches level and the server follows that level", async ()
     await page.keyboard.press("PageDown");
     await page.waitForFunction(() =>
       [...document.querySelectorAll('#network-log li[data-dir="out"] .body')].some(
-        (node) => node.textContent === "SCROLL 0 0 160",
+        (node) => node.textContent === "SCROLL 0 0 160 -1 -1",
       ),
     );
     await page.click("#settings-open");

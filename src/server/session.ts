@@ -775,7 +775,17 @@ export class PrpSession {
       }
       const pageId = message.pageId;
       if (!this.remote) return;
-      await this.remote.scrollTo(pageId, message.x, message.y);
+      const { x, y, mouseX, mouseY } = message;
+      if (mouseX === -1) {
+        await this.remote.scrollTo(pageId, x, y);
+      } else {
+        const page = this.pages.get(pageId);
+        if (!page || !this.inside(page, mouseX, mouseY)) {
+          this.send(formatError("invalid SCROLL"));
+          return;
+        }
+        await this.remote.wheel(pageId, mouseX, mouseY, x, y);
+      }
       await this.emitSnapshot(pageId);
       return;
     }

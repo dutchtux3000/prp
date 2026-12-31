@@ -18,6 +18,7 @@ import { stallHoldResponse } from "./stall";
 import { PrpSession } from "./session";
 import clientCss from "../client/client.css" with { type: "text" };
 import clientHtml from "../client/index.html" with { type: "text" };
+import scrollHtml from "./pages/scroll.html" with { type: "text" };
 import anchorHtml from "./pages/anchor.html" with { type: "text" };
 import downloadPage from "./pages/download.html" with { type: "text" };
 import fixtureHtml from "./pages/fixture.html" with { type: "text" };
@@ -90,6 +91,7 @@ const assets = {
 
 const pages: Record<string, string> = {
   "/tests": htmlText(testsHtml),
+  "/tests/scroll": htmlText(scrollHtml),
   "/tests/anchor": htmlText(anchorHtml),
   "/tests/fixture": htmlText(fixtureHtml),
   "/tests/forms": htmlText(formsHtml),

@@ -597,6 +597,25 @@ export class RemoteSession {
     await slot.page.setViewportSize({ width, height });
   }
 
+  async wheel(id: number, x: number, y: number, deltaX: number, deltaY: number): Promise<void> {
+    const page = this.page(id);
+    const point = this.renderPoint(id, x, y);
+    const slot = this.slots.get(id)!;
+    if (this.renderZoom) {
+      deltaX *= slot.renderWidth / slot.viewWidth;
+      deltaY *= slot.renderHeight / slot.viewHeight;
+    }
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.wheel(deltaX, deltaY);
+    // Wheel dispatch returns before Chromium commits the scroll to the next frame.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
+  }
+
   async scrollTo(id: number, x: number, y: number): Promise<void> {
     const point = this.renderScroll(id, x, y);
     await this.page(id).evaluate(({ x, y }) => {

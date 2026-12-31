@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PRP Scroll</title>
+  <style>
+    body { margin: 0; background: #f0f4f8; color: #17314b; font: 16px system-ui; }
+    header, footer { padding: 16px; }
+    main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 16px; }
+    section { overflow: auto; height: 40vh; border-radius: 8px; }
+    #right { overscroll-behavior: contain; }
+    #strip { display: flex; grid-column: span 2; height: 100px; }
+    .tile { display: grid; place-items: center; height: 80px; flex: 0 0 160px; font-weight: bold; }
+    .tile:nth-child(3n+1) { background: #a0e0d0; }
+    .tile:nth-child(3n+2) { background: #ffcc80; }
+    .tile:nth-child(3n) { background: #a0c0ff; }
+    body:has(input:checked) footer { height: 150vh; background: repeating-linear-gradient(#fff 0 100px, #dde8f0 100px 200px); }
+  </style>
+</head>
+<body>
+  <header><strong>Scroll each pane independently</strong> · <label><input type="checkbox"> Enable page scrolling</label></header>
+  <main>
+    <section id="left" aria-label="Left pane"></section>
+    <section id="right" aria-label="Right pane"></section>
+    <section id="strip" aria-label="Horizontal strip"></section>
+  </main>
+  <footer>Scroll sideways over the strip. Enable page scrolling and keep scrolling at the bottom of each pane.
+    The left pane passes scrolling to the page. The right pane stops at its edge.</footer>
+  <script>
+    for (const pane of document.querySelectorAll("section")) {
+      for (let i = 1; i <= 24; i++) {
+        const tile = document.createElement("div");
+        tile.className = "tile";
+        tile.textContent = pane.id.toUpperCase() + " " + i;
+        pane.append(tile);
+      }
+    }
+  </script>
+</body>
+</html>

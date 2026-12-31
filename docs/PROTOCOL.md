@@ -206,7 +206,7 @@ The client offers `scroll` when it sends `SCROLL` and reads `SIZE`. It omits `mu
 | Leave | `QUIT` |
 
 - `CLICK page_id x y` is the left button and count 1. The point may lie on a scrollbar drawn in the viewport.
-- Page up and page down send `SCROLL`. `scroll_y` moves by the viewport height from the position the client is showing, and `scroll_x` stays the same. The first position is `0 0`. `KEY pageup` and `KEY pagedown` do not move the page. The server ignores `KEY` and `TYPE` when the latest `FOCUS` for that page is `none`.
+- Page up and page down send `SCROLL` with `mouse_x mouse_y` set to `-1 -1`. `scroll_y` moves by the viewport height from the position the client is showing, and `scroll_x` stays the same. The first position is `0 0`. `KEY pageup` and `KEY pagedown` do not move the page. The server ignores `KEY` and `TYPE` when the latest `FOCUS` for that page is `none`.
 - `FOCUS page_id none` means the keyboard is not in a field. `FOCUS page_id area_id` means it is. The area id matches an `AREA` on that page. A Level 1 client does not need the area's type.
 - When the server applies `TYPE` or `KEY`, it sends a snapshot.
 - The client reads a long page by sending `SCROLL` and receiving a `FRAME` of the viewport. Width and height stay positive. The server sends only content that intersects the viewport.
@@ -327,8 +327,16 @@ Viewport is **per page**.
 
 ```
 VIEW page_id width height [scale]
-SCROLL page_id scroll_x scroll_y
+SCROLL page_id scroll_x scroll_y mouse_x mouse_y
 ```
+
+All five `SCROLL` arguments are required. Both modes use the existing `scroll` feature.
+
+- With `mouse_x mouse_y` equal to `-1 -1`, `scroll_x scroll_y` are absolute document offsets in CSS pixels. The server clamps them to the document bounds. Use this mode for scrollbars, keyboard paging and clients without a pointer. For example, `SCROLL 0 0 250 -1 -1` moves page 0 to document position (0, 250).
+- Otherwise, the mouse coordinates MUST identify a pixel inside the current viewport, in the same coordinate system as `CLICK`. The two scroll values are signed integer wheel deltas in viewport pixels. Positive values move right and down. For example, `SCROLL 0 0 -80 400 300` delivers an upward wheel movement of 80 pixels at (400, 300). The browser determines the target and handles scroll chaining.
+- Missing or malformed arguments, mixed negative and non-negative mouse coordinates, negative pairs other than `-1 -1`, and points outside the viewport produce `ERROR invalid SCROLL`.
+- Each wheel command is a separate movement, even when identical to the previous one. Clients MUST NOT clamp wheel deltas to document bounds or suppress them when `scrollable` is 0. An inner element can scroll even when the document fits.
+- Both modes produce a snapshot, including when updates are off. `SIZE` describes only the document. Scrolling an element can change the picture while leaving `SIZE` unchanged.
 
 **Server → Client**
 
@@ -337,8 +345,8 @@ SIZE page_id content_width content_height scrollable [scroll_x scroll_y]
 ```
 
 - `scrollable` is `1` if the content is larger than the viewport in at least one dimension, otherwise `0`.
-- `scroll_x` and `scroll_y` are the document scroll offsets, in CSS pixels, of the viewport in this snapshot. They are optional and appear together. The reference server always sends both. Each is a non-negative integer, clamped to the document bounds the same way as `SCROLL`. Omit both, or send both. A receiver ignores a single extra field. When both fields are present, each MUST be a non-negative integer; otherwise the line is invalid. Further fields are ignored.
-- A client that reads the offsets replaces its scroll position for that page. It does not send `SCROLL` for that update. The next `SCROLL` starts from the reported position. A `SIZE` line without offsets leaves the client's position in place, except when the new content size clamps it.
+- `scroll_x` and `scroll_y` are the document scroll offsets, in CSS pixels, of the viewport in this snapshot. They are optional and appear together. The reference server always sends both. Each is a non-negative integer, clamped to the document bounds the same way as absolute `SCROLL`. Omit both, or send both. A receiver ignores a single extra field. When both fields are present, each MUST be a non-negative integer; otherwise the line is invalid. Further fields are ignored.
+- A client that reads the offsets replaces its scroll position for that page. It does not send `SCROLL` for that update. The next absolute scroll calculation starts from the reported position. A `SIZE` line without offsets leaves the client's position in place, except when the new content size clamps it.
 - Optional `scale` sets the session zoom. `1` is normal size. `2` draws every page twice as large inside its current viewport. Width and height do not change, and the frame has one pixel per viewport pixel.
 - Coordinates in `FRAME`, `MAP`, and `AREA` are relative to the current viewport of that page.
 - The server MUST only transmit content that intersects the current viewport.
@@ -792,7 +800,7 @@ If a binary payload is missing, unexpected or the wrong length, discard the pend
 - A full frame replaces the picture. A patch at `(x, y)` replaces only that rectangle. Check that the entire rectangle fits before drawing. Continue updating background pages. Preserve the picture when a snapshot omits `FRAME`.
 - The reference snapshot order is `TITLE`, `HISTORY`, optional `SIZE`, image messages if any, `MAP` and its areas, `FOCUS`, optional `SELECTION`, then `STATUS` with loading 0. Keep reading after `FRAME`. Several commands have no snapshot or acknowledgement.
 - For a scaled display, subtract the displayed image's top-left position from the pointer position. Multiply each coordinate by the corresponding viewport dimension divided by the displayed image dimension and round down. Exclude letterboxing. Do not apply session zoom a second time.
-- `SCROLL` takes absolute offsets. The reference server clamps them to the document bounds. When `SIZE` includes `scroll_x` and `scroll_y`, those offsets are the position shown in that snapshot. Apply them locally and do not send them back as `SCROLL`. A `SIZE` line without offsets leaves the last local position in place, except when the new content size clamps it.
+- `SCROLL` takes absolute document offsets with `-1 -1` or relative wheel deltas with a viewport point. When `SIZE` includes `scroll_x` and `scroll_y`, those offsets are the position shown in that snapshot. Apply them locally and do not send them back as `SCROLL`. A `SIZE` line without offsets leaves the last local position in place, except when the new content size clamps it.
 - Treat session ids and transfer URLs as secrets. Resolve relative transfers against the PRP HTTP(S) origin, independent of the page being viewed. Keep the socket open until the HTTP transfer finishes.
 
 ### 26. Complete Protocol Examples
@@ -1027,7 +1035,8 @@ Use this checklist for interoperability testing. Record the server version, offe
 - [ ] Send one LF-terminated line per text message. Handle a title containing spaces, an empty title and an unknown command without losing the next message.
 - [ ] Follow section 26.1 through navigation. Display the initial frame and then the fixture. Verify red at (40, 40), green at (280, 40), blue at (40, 200) and yellow at (280, 200) before typing.
 - [ ] Click the field, wait for focus and type `ab`. Check that (280, 40) turns black. Send `KEY 0 backspace` while focused. With focus `none`, avoid sending text.
-- [ ] With `scroll`, send `SCROLL 0 0 160` on the fixture. Check that (32, 112) is magenta and that the following `SIZE` reports `scroll_y` 160. Return to the top with `SCROLL 0 0 0`.
+- [ ] With `scroll`, send `SCROLL 0 0 160 -1 -1` on the fixture. Check that (32, 112) is magenta and that the following `SIZE` reports `scroll_y` 160. Return to the top with `SCROLL 0 0 0 -1 -1`.
+- [ ] At 1024×768 and scale 1, open `/tests/scroll`. Send `SCROLL 0 0 80 620 90` twice. The right pane advances two rows while the left pane and document stay in place. Send `SCROLL 0 0 -80 620 90` to move back one row.
 - [ ] Open a document that scrolls itself, such as a fragment link. Show the position from `SIZE`. Do not send `SCROLL` until the user moves.
 - [ ] Send `VIEW 0 640 480 1` and verify the full frame dimensions. Navigate to `/tests`, then exercise `BACK 0`, `FORWARD 0`, `RELOAD 0` and `REFRESH 0`. Check the URL and history flags.
 - [ ] At both levels, exercise `/tests/dialogs`. Check alert acknowledgement, both confirmation answers and the difference between an empty prompt answer and cancellation.

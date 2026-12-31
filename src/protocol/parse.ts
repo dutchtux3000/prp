@@ -82,7 +82,7 @@ export function parseClientLine(line: string): ClientMessage {
     case "VIEW":
       return parseView(rest);
     case "SCROLL":
-      return parsePoint("scroll", rest);
+      return parseScroll(rest);
     case "MOUSE":
       return parseMouse(rest);
     case "DOWN":
@@ -287,13 +287,24 @@ function countToken(token: string): number | null {
   return count;
 }
 
-function parsePoint(kind: "scroll", rest: string): ClientMessage {
+function parseScroll(rest: string): ClientMessage {
   const tokens = splitTokens(rest);
   const pageId = pageIdOf(tokens?.[0] ?? "");
   const x = parseIntToken(tokens?.[1] ?? "");
   const y = parseIntToken(tokens?.[2] ?? "");
-  if (tokens === null || pageId === null || x === null || y === null) return invalid("SCROLL", "invalid SCROLL");
-  return { kind, pageId, x, y };
+  const mouseX = parseIntToken(tokens?.[3] ?? "");
+  const mouseY = parseIntToken(tokens?.[4] ?? "");
+  if (
+    pageId === null ||
+    x === null ||
+    y === null ||
+    mouseX === null ||
+    mouseY === null ||
+    !((mouseX === -1 && mouseY === -1) || (mouseX >= 0 && mouseY >= 0))
+  ) {
+    return invalid("SCROLL", "invalid SCROLL");
+  }
+  return { kind: "scroll", pageId, x, y, mouseX, mouseY };
 }
 
 function parseMouse(rest: string): ClientMessage {

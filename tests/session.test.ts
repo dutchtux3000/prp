@@ -113,6 +113,7 @@ test("serves the shell, fixture, and health", async () => {
   expect(testsHtml).toContain('href="/tests/forms"');
   expect(testsHtml).toContain('href="/tests/pointer"');
   expect(testsHtml).toContain('href="/tests/drag"');
+  expect(testsHtml).toContain('href="/tests/scroll"');
   expect(testsHtml).toContain('href="/tests/pickers"');
   expect(testsHtml).toContain('href="/tests/article"');
   const article = await fetch(`${server.origin}/tests/article`);
@@ -221,7 +222,7 @@ test("renders the fixture, scrolls the marker into view, and accepts input", asy
   expect(rgba(decodePng(typed.bytes), 280, 40)).toEqual([0, 0, 0, 255]);
 
   const framesBeforeScroll = client.events.filter((event) => event.type === "frame").length;
-  client.send("SCROLL 0 0 80");
+  client.send("SCROLL 0 0 80 -1 -1");
   await client.waitFor(() => client.events.filter((event) => event.type === "frame").length > framesBeforeScroll);
   const scrolled = newestFrame(client.events);
   if (!scrolled) throw new Error("missing scrolled frame");
@@ -879,5 +880,42 @@ test("reports capture failures and recovers with a complete snapshot", async () 
   } finally {
     client.close();
     await isolated.stop();
+  }
+}, 20_000);
+
+test("wheel scrolls independent panes on a page without document scrollbars", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 1100 } });
+    await page.goto(server.origin);
+    await page.fill("#url", "/tests/scroll");
+    await page.click("#go");
+    const checkTile = (x: number, y: number, green: number) =>
+      page.waitForFunction(
+        ([x, y, green]) => {
+          const canvas = document.querySelector<HTMLCanvasElement>("#screen")!;
+          return canvas.getContext("2d")!.getImageData(x, y, 1, 1).data[1] === green;
+        },
+        [x, y, green] as const,
+      );
+    await checkTile(60, 90, 224);
+    expect(await page.isHidden("#scroll-y")).toBe(true);
+    const box = await page.locator("#screen").boundingBox();
+    if (!box) throw new Error("canvas has no box");
+    const move = (x: number, y: number) =>
+      page.mouse.move(box.x + (x / 1024) * box.width, box.y + (y / 768) * box.height);
+    await move(620, 90);
+    await page.mouse.wheel(0, 80);
+    await checkTile(620, 90, 204);
+    await page.mouse.wheel(0, 80);
+    await checkTile(620, 90, 192);
+    await checkTile(60, 90, 224);
+    await page.mouse.wheel(0, -80);
+    await checkTile(620, 90, 204);
+    await move(50, 410);
+    await page.mouse.wheel(160, 0);
+    await checkTile(50, 410, 204);
+  } finally {
+    await browser.close();
   }
 }, 20_000);

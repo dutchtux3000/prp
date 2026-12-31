@@ -124,7 +124,7 @@ test("scale 2 returns the same frame and maps scroll into the smaller render", a
     expect(size.contentHeight).toBeGreaterThan(700);
 
     const framesBeforeScroll = client.events.filter((event) => event.type === "frame").length;
-    client.send("SCROLL 0 0 520");
+    client.send("SCROLL 0 0 520 -1 -1");
     await client.waitFor(() => client.events.filter((event) => event.type === "frame").length > framesBeforeScroll);
     const scrolled = [...client.events].reverse().find((event) => event.type === "frame");
     if (scrolled?.type !== "frame") throw new Error("missing scrolled frame");
@@ -161,6 +161,28 @@ test("scale 0.5 returns the viewport image and maps the pointer back", async () 
     expect(painted.width).toBe(320);
     expect(painted.height).toBe(240);
     expect(rgba(decodePng(painted.bytes), 140, 100)).toEqual([255, 136, 0, 255]);
+  } finally {
+    client.close();
+  }
+}, 20_000);
+
+test("render zoom maps signed wheel distances and rejects off-screen points", async () => {
+  const client = await openSession(2);
+  try {
+    let start = client.events.length;
+    client.send("SCROLL 0 0 80 320 100");
+    await client.waitFor(() => messages(client.events.slice(start)).some((message) => message.kind === "error"));
+    for (const [dy, expected] of [
+      [120, 120],
+      [-80, 40],
+    ] as const) {
+      start = client.events.length;
+      client.send(`SCROLL 0 0 ${dy} 200 100`);
+      await client.waitFor(() => client.events.slice(start).some((event) => event.type === "frame"));
+      expect(messages(client.events.slice(start)).find((message) => message.kind === "size")).toMatchObject({
+        scrollY: expected,
+      });
+    }
   } finally {
     client.close();
   }

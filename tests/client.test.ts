@@ -117,7 +117,7 @@ test("adopts a reported scroll position without sending SCROLL", async () => {
     expect((await outbound(page)).some((line) => line.startsWith("SCROLL "))).toBe(false);
     send("SIZE 0 1024 768 1");
     await page.waitForFunction(() => document.querySelector("#scroll-y")?.getAttribute("aria-valuenow") === "0");
-    expect(await outbound(page)).toContain("SCROLL 0 0 0");
+    expect(await outbound(page)).toContain("SCROLL 0 0 0 -1 -1");
   } finally {
     await page.close();
   }
