@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import type { Browser, BrowserContext, BrowserType, CDPSession, Download, FileChooser, Page, Route } from "playwright";
 import { basicRealm } from "./auth";
+import { pickerScript } from "./pickers";
 import { findRendered } from "./search";
 import { pngSize } from "./png";
 import { PINNED_CHROMIUM } from "./runtime";
@@ -917,6 +918,8 @@ export class RemoteSession {
       reducedMotion: "reduce",
       userAgent: chromeUserAgent(this.browser.version()),
     });
+    // Select, color, and date popups are not hit targets for CDP input.
+    await context.addInitScript({ content: pickerScript() });
     await context.route("**/*", (route) => {
       const pending = this.handleRoute(route);
       this.noteRoute(pending);
